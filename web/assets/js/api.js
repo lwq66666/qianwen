@@ -1,0 +1,100 @@
+// 与 Go API 通信的唯一入口。页面代码不直接调用 fetch，便于统一处理
+// JSON 信封、错误结构和登录失效。
+
+let currentUser = null;
+let csrfToken = '';
+
+export class ApiError extends Error {
+  constructor(message, info = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = info.status ?? 0;
+    this.code = info.code ?? '';
+    this.fields = info.fields ?? null;
+  }
+}
+
+export function getCurrentUser() {
+  return currentUser;
+}
+
+export function getCsrfToken() {
+  return csrfToken;
+}
+
+export function setAuth(user, token = '') {
+  currentUser = user || null;
+  csrfToken = user ? token : '';
+}
+
+export function clearAuth() {
+  currentUser = null;
+  csrfToken = '';
+}
+
+async function request(path, options = {}) {
+  const { method = 'GET', body, notifyOnUnauthorized = true } = options;
+  const headers = { Accept: 'application/json' };
+  const init = { method, headers, credentials: 'same-origin' };
+
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(body);
+  }
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && csrfToken) {
+    headers['X-CSRF-Token'] = csrfToken;
+  }
+
+  let response;
+  try {
+    response = await fetch(path, init);
+  } catch {
+    throw new ApiError('无法连接服务器，请确认服务已经启动后重试。', { code: 'NETWORK_ERROR' });
+  }
+
+  let payload = null;
+  const text = await response.text();
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      // 不是 JSON 时走下面的通用错误处理。
+    }
+  }
+
+  if (!response.ok) {
+    const info = payload && payload.error ? payload.error : {};
+    const error = new ApiError(info.message || '请求没有成功，请稍后再试。', {
+      status: response.status,
+      code: info.code || 'HTTP_ERROR',
+      fields: info.fields || null,
+    });
+    if (response.status === 401 && info.code === 'AUTH_REQUIRED' && notifyOnUnauthorized) {
+      clearAuth();
+      window.dispatchEvent(new CustomEvent('auth:expired'));
+    }
+    throw error;
+  }
+
+  return payload ? payload.data : null;
+}
+
+export const api = {
+  me: () => request('/api/auth/me', { notifyOnUnauthorized: false }),
+  register: (input) => request('/api/auth/register', { method: 'POST', body: input, notifyOnUnauthorized: false }),
+  login: (input) => request('/api/auth/login', { method: 'POST', body: input, notifyOnUnauthorized: false }),
+  logout: () => request('/api/auth/logout', { method: 'POST', notifyOnUnauthorized: false }),
+
+  listProjects: () => request('/api/projects'),
+  createProject: (input) => request('/api/projects', { method: 'POST', body: input }),
+  getProject: (id) => request(`/api/projects/${encodeURIComponent(id)}`),
+  addMember: (id, account) => request(`/api/projects/${encodeURIComponent(id)}/members`, {
+    method: 'POST',
+    body: { account },
+  }),
+  removeMember: (id, userId) => request(
+    `/api/projects/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`,
+    { method: 'DELETE' },
+  ),
+};
+

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#10251d">
+  <meta name="description" content="同舟是为人机混合团队打造的项目工作台：AI 负责起草与推进，重要产出由人审核定稿。">
+  <title>同舟 · 人机协作工作台</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <link rel="preload" href="/assets/fonts/noto-serif-sc-display.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/assets/js/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <div id="app">
+    <div class="boot-screen" role="status" aria-live="polite">
+      <span class="boot-mark">同舟</span>
+      <span class="boot-text">正在整理桌面…</span>
+    </div>
+  </div>
+  <div id="toasts" class="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+  <noscript>
+    <div class="boot-error">
+      <div class="boot-error__card">
+        <h1>同舟需要启用 JavaScript。</h1>
+        <p>请在浏览器设置里允许本站运行 JavaScript，然后刷新页面。</p>
+      </div>
+    </div>
+  </noscript>
+</body>
+</html>

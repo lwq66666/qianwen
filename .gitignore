@@ -1,0 +1,23 @@
+# 本地配置与密钥
+.env
+
+# 本地开发数据库、进程文件与日志
+.local/
+
+# 构建产物
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 前端验证临时依赖
+node_modules/
+package-lock.json
+
