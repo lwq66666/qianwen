@@ -41,6 +41,13 @@ const ICONS = {
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>',
   lock: '<rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
   chevronRight: '<path d="m9 5 7 7-7 7"/>',
+  plan: '<path d="M9 4h6v3H9z"/><path d="M9 4H6a1 1 0 0 0-1 1v15h14V5a1 1 0 0 0-1-1h-3"/><path d="M8 11h8M8 15h5"/>',
+  board: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16M15 4v16"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M16 3v4M8 3v4M3 10h18"/>',
+  play: '<path d="m8 5 11 7-11 7V5Z"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4 20-7Z"/><path d="M22 2 11 13"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+  flag: '<path d="M5 21V4M5 5h13l-2.5 4L18 13H5"/>',
 };
 
 export function icon(name, extraClass = '') {
@@ -83,6 +90,9 @@ export function greetingFor(date = new Date()) {
 const shortDateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' });
 const fullDateFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
 const weekdayFormat = new Intl.DateTimeFormat('zh-CN', { weekday: 'short' });
+const dateTimeFormat = new Intl.DateTimeFormat('zh-CN', {
+  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+});
 
 export function formatShortDate(iso) {
   const date = new Date(iso);
@@ -92,6 +102,11 @@ export function formatShortDate(iso) {
 export function formatFullDate(iso) {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? '' : fullDateFormat.format(date);
+}
+
+export function formatDateTime(iso) {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '' : dateTimeFormat.format(date);
 }
 
 export function dateWidget(now = new Date()) {
@@ -125,7 +140,7 @@ export function appShell(user, content, { active = 'home' } = {}) {
         </div>
 
         <div class="side-foot">
-          <span class="side-version">基础版本 · v0.1</span>
+          <span class="side-version">基础版本 · v0.2</span>
           <div class="side-user">
             ${avatar(user.displayName, user.id, 'avatar--md')}
             <div class="side-user__meta">

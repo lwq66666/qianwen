@@ -96,5 +96,26 @@ export const api = {
     `/api/projects/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`,
     { method: 'DELETE' },
   ),
-};
 
+  getTaskPlan: (id) => request(`/api/projects/${encodeURIComponent(id)}/task-plan`),
+  saveTaskPlan: (id, items) => request(`/api/projects/${encodeURIComponent(id)}/task-plan`, {
+    method: 'PUT',
+    body: { items },
+  }),
+  confirmTaskPlan: (id) => request(`/api/projects/${encodeURIComponent(id)}/task-plan/confirm`, {
+    method: 'POST',
+  }),
+  listTasks: (id) => request(`/api/projects/${encodeURIComponent(id)}/tasks`),
+  listAuditLogs: (id, limit = 20) => request(
+    `/api/projects/${encodeURIComponent(id)}/audit-logs?limit=${encodeURIComponent(limit)}`,
+  ),
+
+  startTask: (taskId) => request(`/api/tasks/${encodeURIComponent(taskId)}/start`, { method: 'POST' }),
+  submitTask: (taskId) => request(`/api/tasks/${encodeURIComponent(taskId)}/submit`, { method: 'POST' }),
+  approveTask: (taskId) => request(`/api/tasks/${encodeURIComponent(taskId)}/approve`, { method: 'POST' }),
+  rejectTask: (taskId, comment) => request(`/api/tasks/${encodeURIComponent(taskId)}/reject`, {
+    method: 'POST',
+    body: { comment },
+  }),
+  cancelTask: (taskId) => request(`/api/tasks/${encodeURIComponent(taskId)}/cancel`, { method: 'POST' }),
+};

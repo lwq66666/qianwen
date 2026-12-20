@@ -194,6 +194,20 @@ func (s *Store) RemoveMember(ctx context.Context, projectID, userID int64, now t
 	if affected == 0 {
 		return ErrNotFound
 	}
+	// 成员被移出项目时，不能留下只能由“已不在项目中的人”推进的任务。
+	// 任务保留但变为待认领；已经开始的未分配任务由任意项目成员接手提交。
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE tasks SET assignee_user_id = NULL, updated_at = ?
+		WHERE project_id = ? AND assignee_user_id = ?`, now, projectID, userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE task_plan_items tpi
+		JOIN task_plans tp ON tp.id = tpi.plan_id
+		SET tpi.assignee_user_id = NULL
+		WHERE tp.project_id = ? AND tpi.assignee_user_id = ?`, projectID, userID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE projects SET updated_at = ? WHERE id = ?`, now, projectID); err != nil {
 		return err
 	}

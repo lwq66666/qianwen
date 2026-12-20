@@ -85,6 +85,18 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /api/projects/{id}/members", s.requireAuth(s.handleAddMember))
 	mux.Handle("DELETE /api/projects/{id}/members/{userId}", s.requireAuth(s.handleRemoveMember))
 
+	mux.Handle("GET /api/projects/{id}/task-plan", s.requireAuth(s.handleGetTaskPlan))
+	mux.Handle("PUT /api/projects/{id}/task-plan", s.requireAuth(s.handleSaveTaskPlan))
+	mux.Handle("POST /api/projects/{id}/task-plan/confirm", s.requireAuth(s.handleConfirmTaskPlan))
+	mux.Handle("GET /api/projects/{id}/tasks", s.requireAuth(s.handleListTasks))
+	mux.Handle("GET /api/projects/{id}/audit-logs", s.requireAuth(s.handleListAuditLogs))
+
+	mux.Handle("POST /api/tasks/{id}/start", s.requireAuth(s.handleTaskStart))
+	mux.Handle("POST /api/tasks/{id}/submit", s.requireAuth(s.handleTaskSubmit))
+	mux.Handle("POST /api/tasks/{id}/approve", s.requireAuth(s.handleTaskApprove))
+	mux.Handle("POST /api/tasks/{id}/reject", s.requireAuth(s.handleTaskReject))
+	mux.Handle("POST /api/tasks/{id}/cancel", s.requireAuth(s.handleTaskCancel))
+
 	mux.HandleFunc("/api/", s.handleAPINotFound)
 	mux.HandleFunc("/", s.handleStatic)
 	return mux

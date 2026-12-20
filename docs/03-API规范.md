@@ -1,4 +1,4 @@
-# 03 · HTTP API 规范（v0.1）
+# 03 · HTTP API 规范（v0.2）
 
 Base URL（本地）：`http://127.0.0.1:8080`。当前只有内部 Web API，**尚未提供**面向第三方 Agent 的开放 API；外部开放与 Agent Key 机制属于后续里程碑，见 [01-构想评审与MVP范围.md](01-构想评审与MVP范围.md)。
 
@@ -128,6 +128,16 @@ X-CSRF-Token: <csrfToken>
 | `GET /api/projects/{id}` | 是 | 否 | 项目详情 + 成员列表（仅成员） |
 | `POST /api/projects/{id}/members` | 是（owner） | 是 | 按用户名或邮箱添加已注册成员 |
 | `DELETE /api/projects/{id}/members/{userId}` | 是（owner） | 是 | 移除普通成员；负责人不可被移除 |
+| `GET /api/projects/{id}/task-plan` | 是（成员） | 否 | 当前任务方案（草案或已确认）；没有则 404 `PLAN_NOT_FOUND` |
+| `PUT /api/projects/{id}/task-plan` | 是（成员） | 是 | 整体保存/替换任务方案草案；确认后 409 |
+| `POST /api/projects/{id}/task-plan/confirm` | 是（成员） | 是 | 确认方案：事务生成正式任务与依赖；幂等；无请求体 |
+| `GET /api/projects/{id}/tasks` | 是（成员） | 否 | 正式任务列表，含依赖、阻塞与当前用户可执行动作 |
+| `GET /api/projects/{id}/audit-logs?limit=20` | 是（成员） | 否 | 最近审计动态；`limit` 1–50，默认 20 |
+| `POST /api/tasks/{id}/start` | 是（成员） | 是 | `todo → in_progress`；依赖必须全完成；未分配任务由开始者认领 |
+| `POST /api/tasks/{id}/submit` | 是（成员/负责人） | 是 | `in_progress → in_review` |
+| `POST /api/tasks/{id}/approve` | 是（成员） | 是 | `in_review → done`（验收通过） |
+| `POST /api/tasks/{id}/reject` | 是（成员） | 是 | `in_review → in_progress`；JSON body `{ "comment": "..." }` |
+| `POST /api/tasks/{id}/cancel` | 是（成员） | 是 | 非终态任务 → `cancelled`；无请求体 |
 
 未匹配的 `/api/...` 返回 **404 `NOT_FOUND`**（JSON）。其他不支持的方法由 `http.ServeMux` 返回 405；当前不提供批量/分页参数，课程规模不需要。
 
@@ -259,6 +269,192 @@ X-CSRF-Token: <csrfToken>
 - 目标是负责人（或自己）→ **422 `CANNOT_REMOVE_OWNER`**。
 - 普通成员调用 → **403 `FORBIDDEN`**。
 
+### 3.4 任务方案（TaskPlan）
+
+以下接口都要求当前用户是项目成员（owner 或 member 均可）；非成员/项目不存在 → **404 `PROJECT_NOT_FOUND`**。写接口缺/错 CSRF → 403 `CSRF_INVALID`。
+
+**TaskPlan DTO：**
+
+```json
+{
+  "id": 1,
+  "projectId": 1,
+  "status": "draft",
+  "createdBy": 1,
+  "createdByName": "林夏",
+  "confirmedBy": null,
+  "confirmedByName": "",
+  "confirmedAt": null,
+  "createdAt": "2026-12-20T15:30:04.125Z",
+  "updatedAt": "2026-12-20T15:31:20.340Z",
+  "items": [
+    {
+      "clientKey": "item_mxw07fia_1_gxf4",
+      "title": "搜集行业现状素材",
+      "description": "调研人工智能行业现状……",
+      "assigneeUserId": 1,
+      "dueDate": "2026-12-23",
+      "dependsOn": []
+    },
+    {
+      "clientKey": "item_mxw07fia_3_oxqn",
+      "title": "撰写调研报告草稿",
+      "description": "整合已审核的素材……",
+      "assigneeUserId": 1,
+      "dueDate": "2026-12-28",
+      "dependsOn": ["item_mxw07fia_1_gxf4", "item_mxw07fia_2_50q1"]
+    }
+  ]
+}
+```
+
+`status` 在 v0.2 实际为 `draft` 或 `confirmed`（数据库枚举保留 `withdrawn` 但没有接口）。`assigneeUserId`、`dueDate`、`confirmedBy`、`confirmedAt` 可以为 `null`；`dependsOn` 始终为数组。`dueDate` 是**日期字符串 `YYYY-MM-DD`**，不是 RFC3339 时间戳。
+
+**`GET /api/projects/{id}/task-plan`** → 200 TaskPlan；该项目尚无方案 → **404 `PLAN_NOT_FOUND`**。
+
+**`PUT /api/projects/{id}/task-plan`**
+
+整体替换草案（不存在则先创建草案）。请求：
+
+```json
+{
+  "items": [
+    {
+      "clientKey": "item_mxw07fia_1_gxf4",
+      "title": "搜集行业现状素材",
+      "description": "调研人工智能行业现状……",
+      "assigneeUserId": 1,
+      "dueDate": "2026-12-23",
+      "dependsOn": []
+    },
+    {
+      "clientKey": "item_mxw07fia_3_oxqn",
+      "title": "撰写调研报告草稿",
+      "description": "",
+      "assigneeUserId": null,
+      "dueDate": null,
+      "dependsOn": ["item_mxw07fia_1_gxf4"]
+    }
+  ]
+}
+```
+
+保存规则：
+
+- 每次提交是**整份草案的完整替换**，不接受局部 PATCH。成功 200，`data` 是保存后的 TaskPlan（`status: draft`）。
+- `items` 数量 1–30；`clientKey` 唯一，格式 `^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$`，只用于在同一次编辑中表达依赖（后续任务 ID 由确认事务生成）。
+- `title` 去首尾空白并折叠连续空白后 1–80 字；`description` 去首尾空白后 ≤500 字；`dueDate` 为 `null`/空串或合法 `YYYY-MM-DD`；`assigneeUserId` 为 `null` 或**当前项目成员**的 `userId`。
+- `dependsOn` 中的每个 key 必须存在于本次 `items`，不能自依赖、不能重复；所有任务之间的依赖图必须无环。
+- 任何一项不合法 → **422 `VALIDATION_ERROR`**，`fields.items` 给出可展示的中文提示；整个提交不生效。
+- 已经是 `confirmed` 的方案不能再保存 → **409 `PLAN_ALREADY_CONFIRMED`**。未确认前可反复保存；保存是原子的，不会留下半个方案。
+
+**`POST /api/projects/{id}/task-plan/confirm`**
+
+- 无请求体；需要 CSRF。人类项目成员均可确认（v0.2 不强制负责人独占或双人复核）。
+- 成功 **200**：
+
+```json
+{ "data": { "plan": { /* 已确认 TaskPlan，status=confirmed */ }, "tasks": [ /* 新建的 Task[]，初始 status=todo */ ] } }
+```
+
+- 在一个事务里：方案置 `confirmed`、写入确认人和确认时间、为每个项创建 `tasks`、按 `dependsOn` 创建 `task_dependencies`、写一条 `task_plan.confirmed` 审计。全部成功或全部回滚。
+- 若方案已确认，重复调用是幂等的：返回**当前**的方案和任务（保留已推进的状态），不新建任务、不重置状态、不重复写审计。
+- 尚未创建方案 → 404 `PLAN_NOT_FOUND`；方案为空或当前状态不能确认 → 422 / 409。
+- v0.2 每个项目至多一份方案；确认后方案只读，也没有“撤回确认/重开方案”的接口。要重新规划需要新项目（后续版本会补多方案/修订）。
+
+### 3.5 任务看板与状态流转
+
+**Task DTO：**
+
+```json
+{
+  "id": 3,
+  "projectId": 1,
+  "number": 3,
+  "title": "撰写调研报告草稿",
+  "description": "整合已审核的素材，形成约 3000 字的调研报告草稿。",
+  "status": "todo",
+  "assigneeUserId": 1,
+  "dueDate": "2026-12-28",
+  "isBlocked": true,
+  "dependsOn": [
+    { "id": 1, "title": "搜集行业现状素材", "status": "in_progress" },
+    { "id": 2, "title": "搜集技术趋势与风险素材", "status": "done" }
+  ],
+  "blockedBy": [
+    { "id": 1, "title": "搜集行业现状素材", "status": "in_progress" }
+  ],
+  "actions": ["cancel"],
+  "createdAt": "2026-12-20T15:31:35.654Z",
+  "updatedAt": "2026-12-20T15:33:10.001Z",
+  "startedAt": null,
+  "submittedAt": null,
+  "completedAt": null,
+  "cancelledAt": null
+}
+```
+
+- `number` 是按任务 ID 升序的展示序号（1 起）；`status` 为 `todo | in_progress | in_review | done | cancelled`。
+- `dependsOn` 是**全部前置任务**（包含已完成的），供界面展示依赖；`blockedBy` 只含尚未 `done` 的前置任务；`isBlocked = len(blockedBy) > 0`。前置任务被取消也算未完成，因此 `blockedBy` 会包含 `status:"cancelled"`。
+- `actions` 是**针对当前请求用户和当前任务状态**计算的可执行动作子集：`start`、`submit`、`approve`、`reject`、`cancel`。它是 UI 的便利提示，后端在每个动作接口仍会重新校验全部规则。
+- `lastReviewComment` 仅在最近一次被退回且之后尚未通过验收时出现（1–500 字）；通过后清空，字段省略。`dueDate` 可能为 `null`；各时间戳未发生时是 `null`。
+
+**`GET /api/projects/{id}/tasks`** → 200：
+
+```json
+{ "data": { "tasks": [ /* Task[]，按任务序号/ID 升序 */ ] } }
+```
+
+没有任务时 `tasks: []`（例如方案还没确认）。任务只由确认事务创建，`POST /api/tasks` 不存在。
+
+**状态流转接口（都返回 200 + 更新后的 Task DTO；均为 POST、无请求体，除了 reject）：**
+
+| 路径 | 当前状态 | 谁可以调用 | 效果 / 校验 |
+|---|---|---|---|
+| `/api/tasks/{id}/start` | `todo` | 已分配时仅该任务的 `assigneeUserId`；未分配时任意项目成员 | 必须所有前置任务 `done`，否则 409 `TASK_BLOCKED`；未分配任务把 `assigneeUserId` 设为调用者（认领）；置 `in_progress`、写 `startedAt` 与 `task.started` 审计 |
+| `/api/tasks/{id}/submit` | `in_progress` | 任务负责人；若任务未分配（如负责人被移除）任意项目成员 | 置 `in_review`、写 `submittedAt` 与 `task.submitted` 审计。已分配给他人的任务 → 403 `NOT_TASK_ASSIGNEE` |
+| `/api/tasks/{id}/approve` | `in_review` | 任意项目成员（含提交人；v0.2 不强制双人复核） | 置 `done`、写 `completedAt`、`reviewedBy/At`，清空 `lastReviewComment`，写 `task.approved` 审计 |
+| `/api/tasks/{id}/reject` | `in_review` | 任意项目成员 | 请求体 `{ "comment": "请补充近三年的数据案例。" }`；`comment` 去首尾空白后 1–500 字，否则 422 `VALIDATION_ERROR`（`fields.comment`）。任务回 `in_progress`、`submittedAt=null`、`lastReviewComment=comment`、写 `task.rejected` 审计 |
+| `/api/tasks/{id}/cancel` | `todo` / `in_progress` / `in_review`（非终态） | 任意项目成员 | 置 `cancelled`、`cancelledAt`、写 `task.cancelled` 审计。已 `done`/`cancelled` → 409 `INVALID_TASK_STATE` |
+
+其他错误：
+
+- 状态不满足上表（例：对 `todo` 任务调用 approve，对 `done` 任务调用 start/cancel）→ **409 `INVALID_TASK_STATE`**。
+- 对已分配给别人的任务调用 start/submit → **403 `NOT_TASK_ASSIGNEE`**（start 也会先检查依赖；依赖未满足时返回 409 `TASK_BLOCKED`）。
+- 任务不存在，或当前用户不是该任务所属项目成员 → 统一 **404 `TASK_NOT_FOUND`**（不泄露任务是否存在）；未登录/过期 → 401 `AUTH_REQUIRED`；缺 CSRF → 403 `CSRF_INVALID`。
+- 后端使用行锁 + 事务，状态检查、权限检查、更新和审计在一个事务里提交；重复点击的并发请求只有一个能成功，其余得到合适的 409/403，不会重复审计或把终态改回去。
+
+**移除成员与任务：** 负责人移除某成员时，数据库事务会把该成员在该项目 `tasks.assignee_user_id` 与方案项负责人置 `NULL`；任务本身不删除。之后看板上显示“待认领”，`in_progress` 的未分配任务可由剩余项目成员接手提交。
+
+### 3.6 审计动态
+
+**`GET /api/projects/{id}/audit-logs?limit=20`**（成员）
+
+- `limit` 可选，1–50 的整数，默认 20；非法 → 422 `VALIDATION_ERROR`（`fields.limit`）。
+- 成功 200：
+
+```json
+{
+  "data": {
+    "logs": [
+      {
+        "id": 17,
+        "action": "task.approved",
+        "entityType": "task",
+        "entityId": 2,
+        "summary": "验收通过了任务「搜集技术趋势与风险素材」",
+        "actorName": "林夏",
+        "createdAt": "2026-12-20T15:34:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+- 返回按 `id` 倒序（最新在前）。`actorName` 是操作当时的显示名快照；即使成员之后被移除，历史动态仍可读。`entityId` 可能为 `null`。
+- v0.2 会写审计的动作：`task_plan.confirmed`、`task.started`、`task.submitted`、`task.approved`、`task.rejected`、`task.cancelled`。草案保存、登录、成员邀请/移除、查看等暂不写动态；`details` 原始 JSON 不在该接口暴露（退回意见通过 Task 的 `lastReviewComment` 返回）。
+- 非成员/项目不存在 → 404 `PROJECT_NOT_FOUND`；成员可以读取全部日志（没有 owner-only 限制）。
+
 ## 4. 错误码总表
 
 | HTTP | `error.code` | 含义 / 前端建议 |
@@ -269,16 +465,22 @@ X-CSRF-Token: <csrfToken>
 | 403 | `CSRF_INVALID` | 缺少/错误 CSRF，或 Origin 不匹配；刷新页面重新取 `csrfToken` |
 | 403 | `FORBIDDEN` | 已登录但角色权限不足（非 owner 管理成员） |
 | 403 | `ACCOUNT_DISABLED` | 账号停用 |
+| 403 | `NOT_TASK_ASSIGNEE` | 已分配给其他成员的任务，只有负责人可开始/提交 |
 | 404 | `NOT_FOUND` | 未知 API 路径 |
 | 404 | `PROJECT_NOT_FOUND` | 项目不存在或当前用户不是成员（故意合并） |
 | 404 | `USER_NOT_FOUND` | 要邀请的账号未注册；`fields.account` |
 | 404 | `MEMBER_NOT_FOUND` | 要移除的人不在项目中 |
+| 404 | `PLAN_NOT_FOUND` | 项目还没有任务方案 |
+| 404 | `TASK_NOT_FOUND` | 任务不存在，或当前用户不是该任务所属项目成员 |
 | 409 | `ACCOUNT_TAKEN` | 注册用户名/邮箱已占用 |
 | 409 | `ALREADY_MEMBER` | 重复邀请；`fields.account` |
 | 409 | `USER_DISABLED` | 被邀请账号已停用 |
+| 409 | `PLAN_ALREADY_CONFIRMED` | 方案已确认，不能再保存草案（确认接口重复调用仍返回 200，不报错） |
+| 409 | `INVALID_TASK_STATE` | 当前任务状态不允许该动作（如对 done 再 approve/cancel） |
+| 409 | `TASK_BLOCKED` | 还有前置任务未 done，任务不能开始 |
 | 413 | `PAYLOAD_TOO_LARGE` | JSON 请求体超过 64 KiB |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | 写接口的 Content-Type 不是 application/json |
-| 422 | `VALIDATION_ERROR` | 字段校验失败，看 `fields` |
+| 422 | `VALIDATION_ERROR` | 字段校验失败：表单用 `fields.<字段>`；任务方案用 `fields.items`；退回意见用 `fields.comment`；审计 `limit` 用 `fields.limit` |
 | 422 | `CANNOT_REMOVE_OWNER` | 试图移除项目负责人 |
 | 500 | `INTERNAL_ERROR` | 服务端未预期错误；不要展示内部细节，稍后重试 |
 | 503 | —（health 专用） | `/api/health` 的数据库不可达降级响应 |
@@ -316,6 +518,5 @@ const created = await fetch('/api/projects', {
 
 ## 6. 版本与兼容策略
 
-- 当前路径均为 `/api/...`（v0.1，未在路径里写版本号）。在课程项目内以“新增字段/新增接口向后兼容，破坏性变更升 `/api/v2`”为约定。
-- v0.1 不承诺 SDK、OpenAPI、webhook。第 3 列的开放 API、API Key、Agent 注册/拉取任务协议在实现前，任何文档都不会把它们写成已可用接口；届时将另立 `/api/open/v1` 规范并附上鉴权、幂等、限流与错误码。
-
+- 当前路径均为 `/api/...`（v0.2，未在路径里写版本号）。在课程项目内以“新增字段/新增接口向后兼容，破坏性变更升 `/api/v2`”为约定。v0.2 给 Task DTO 新增了 `dependsOn` 字段（与 `blockedBy` 并存）。
+- v0.2 不承诺 SDK、OpenAPI、webhook。第 3 列新增的只是内部 Web API；开放 API、API Key、Agent 注册/拉取任务协议在实现前不会被写成已可用接口；届时将另立 `/api/open/v1` 规范并附上鉴权、幂等、限流与错误码。
