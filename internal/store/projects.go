@@ -15,6 +15,7 @@ type Project struct {
 	OwnerUsername string
 	OwnerName     string
 	Status        string
+	AgentPaused   bool
 	Role          string
 	MemberCount   int
 	CreatedAt     time.Time
@@ -30,7 +31,7 @@ type Member struct {
 }
 
 const projectSelect = `
-	SELECT p.id, p.name, p.description, p.owner_id, p.status, pm.role,
+	SELECT p.id, p.name, p.description, p.owner_id, p.status, p.agent_paused, pm.role,
 	       owner.username, owner.display_name, p.created_at, p.updated_at,
 	       (SELECT COUNT(*) FROM project_members mc WHERE mc.project_id = p.id)
 	FROM projects p
@@ -41,7 +42,7 @@ const projectSelect = `
 func scanProject(row scanner) (*Project, error) {
 	var p Project
 	err := row.Scan(
-		&p.ID, &p.Name, &p.Description, &p.OwnerID, &p.Status, &p.Role,
+		&p.ID, &p.Name, &p.Description, &p.OwnerID, &p.Status, &p.AgentPaused, &p.Role,
 		&p.OwnerUsername, &p.OwnerName, &p.CreatedAt, &p.UpdatedAt, &p.MemberCount,
 	)
 	if errors.Is(err, sql.ErrNoRows) {

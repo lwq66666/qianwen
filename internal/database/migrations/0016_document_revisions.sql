@@ -1,0 +1,26 @@
+CREATE TABLE document_revisions (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  document_id BIGINT UNSIGNED NOT NULL,
+  project_id BIGINT UNSIGNED NOT NULL,
+  revision_no INT UNSIGNED NOT NULL,
+  content MEDIUMTEXT NOT NULL,
+  status ENUM('pending', 'approved', 'changes_requested', 'superseded') NOT NULL DEFAULT 'pending',
+  author_kind ENUM('human', 'agent') NOT NULL,
+  author_user_id BIGINT UNSIGNED NULL,
+  author_agent_key VARCHAR(40) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  author_name VARCHAR(60) NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  reviewed_by_user_id BIGINT UNSIGNED NULL,
+  reviewed_by_name VARCHAR(60) NOT NULL DEFAULT '',
+  reviewed_at DATETIME(3) NULL,
+  review_comment VARCHAR(500) NOT NULL DEFAULT '',
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_document_revision_no (document_id, revision_no),
+  KEY idx_document_revisions_project_status (project_id, status, id),
+  KEY idx_document_revisions_document (document_id, revision_no),
+  CONSTRAINT fk_document_revisions_document FOREIGN KEY (document_id) REFERENCES documents (id) ON DELETE CASCADE,
+  CONSTRAINT fk_document_revisions_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE,
+  CONSTRAINT fk_document_revisions_author FOREIGN KEY (author_user_id) REFERENCES users (id) ON DELETE SET NULL,
+  CONSTRAINT fk_document_revisions_reviewer FOREIGN KEY (reviewed_by_user_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+

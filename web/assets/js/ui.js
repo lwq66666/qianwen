@@ -48,7 +48,22 @@ const ICONS = {
   send: '<path d="m22 2-7 20-4-9-9-4 20-7Z"/><path d="M22 2 11 13"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
   flag: '<path d="M5 21V4M5 5h13l-2.5 4L18 13H5"/>',
+  chat: '<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H7l-4 3v-6.2A8.5 8.5 0 1 1 21 11.5Z"/><path d="M8 10h8M8 14h5"/>',
+  file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>',
+  book: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5Z"/><path d="M4 5.5v16M8 7h8M8 11h5"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
 };
+
+export const AGENT_LABELS = Object.freeze({
+  project_manager: '项目经理 Agent',
+  research_agent: '调研 Agent',
+  writing_agent: '写作校对 Agent',
+});
+
+export function agentLabel(key) {
+  if (!key) return 'AI Agent';
+  return AGENT_LABELS[key] || key;
+}
 
 export function icon(name, extraClass = '') {
   const body = ICONS[name];
@@ -140,7 +155,7 @@ export function appShell(user, content, { active = 'home' } = {}) {
         </div>
 
         <div class="side-foot">
-          <span class="side-version">基础版本 · v0.2</span>
+          <span class="side-version">完整版本 · v1.0</span>
           <div class="side-user">
             ${avatar(user.displayName, user.id, 'avatar--md')}
             <div class="side-user__meta">

@@ -25,26 +25,28 @@ const (
 var taskClientKeyRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$`)
 
 type taskPlanDTO struct {
-	ID              int64             `json:"id"`
-	ProjectID       int64             `json:"projectId"`
-	Status          string            `json:"status"`
-	CreatedBy       int64             `json:"createdBy"`
-	CreatedByName   string            `json:"createdByName"`
-	ConfirmedBy     *int64            `json:"confirmedBy"`
-	ConfirmedByName string            `json:"confirmedByName"`
-	ConfirmedAt     *time.Time        `json:"confirmedAt"`
-	CreatedAt       time.Time         `json:"createdAt"`
-	UpdatedAt       time.Time         `json:"updatedAt"`
-	Items           []taskPlanItemDTO `json:"items"`
+	ID               int64             `json:"id"`
+	ProjectID        int64             `json:"projectId"`
+	Status           string            `json:"status"`
+	CreatedBy        int64             `json:"createdBy"`
+	CreatedByName    string            `json:"createdByName"`
+	ConfirmedBy      *int64            `json:"confirmedBy"`
+	ConfirmedByName  string            `json:"confirmedByName"`
+	ConfirmedAt      *time.Time        `json:"confirmedAt"`
+	SourceAgentRunID *int64            `json:"sourceAgentRunId"`
+	CreatedAt        time.Time         `json:"createdAt"`
+	UpdatedAt        time.Time         `json:"updatedAt"`
+	Items            []taskPlanItemDTO `json:"items"`
 }
 
 type taskPlanItemDTO struct {
-	ClientKey      string   `json:"clientKey"`
-	Title          string   `json:"title"`
-	Description    string   `json:"description"`
-	AssigneeUserID *int64   `json:"assigneeUserId"`
-	DueDate        *string  `json:"dueDate"`
-	DependsOn      []string `json:"dependsOn"`
+	ClientKey        string   `json:"clientKey"`
+	Title            string   `json:"title"`
+	Description      string   `json:"description"`
+	AssigneeUserID   *int64   `json:"assigneeUserId"`
+	AssigneeAgentKey *string  `json:"assigneeAgentKey"`
+	DueDate          *string  `json:"dueDate"`
+	DependsOn        []string `json:"dependsOn"`
 }
 
 type blockedTaskDTO struct {
@@ -54,25 +56,30 @@ type blockedTaskDTO struct {
 }
 
 type taskDTO struct {
-	ID                int64            `json:"id"`
-	ProjectID         int64            `json:"projectId"`
-	Number            int              `json:"number"`
-	Title             string           `json:"title"`
-	Description       string           `json:"description"`
-	Status            string           `json:"status"`
-	AssigneeUserID    *int64           `json:"assigneeUserId"`
-	DueDate           *string          `json:"dueDate"`
-	LastReviewComment string           `json:"lastReviewComment,omitempty"`
-	IsBlocked         bool             `json:"isBlocked"`
-	DependsOn         []blockedTaskDTO `json:"dependsOn"`
-	BlockedBy         []blockedTaskDTO `json:"blockedBy"`
-	Actions           []string         `json:"actions"`
-	CreatedAt         time.Time        `json:"createdAt"`
-	UpdatedAt         time.Time        `json:"updatedAt"`
-	StartedAt         *time.Time       `json:"startedAt"`
-	SubmittedAt       *time.Time       `json:"submittedAt"`
-	CompletedAt       *time.Time       `json:"completedAt"`
-	CancelledAt       *time.Time       `json:"cancelledAt"`
+	ID                   int64            `json:"id"`
+	ProjectID            int64            `json:"projectId"`
+	Number               int              `json:"number"`
+	Title                string           `json:"title"`
+	Description          string           `json:"description"`
+	Status               string           `json:"status"`
+	AssigneeUserID       *int64           `json:"assigneeUserId"`
+	AssigneeAgentKey     *string          `json:"assigneeAgentKey"`
+	DueDate              *string          `json:"dueDate"`
+	LastReviewComment    string           `json:"lastReviewComment,omitempty"`
+	IsBlocked            bool             `json:"isBlocked"`
+	DependsOn            []blockedTaskDTO `json:"dependsOn"`
+	BlockedBy            []blockedTaskDTO `json:"blockedBy"`
+	Actions              []string         `json:"actions"`
+	DocumentID           *int64           `json:"documentId"`
+	LatestRevisionID     *int64           `json:"latestRevisionId"`
+	LatestRevisionNo     *int             `json:"latestRevisionNo"`
+	LatestRevisionStatus string           `json:"latestRevisionStatus"`
+	CreatedAt            time.Time        `json:"createdAt"`
+	UpdatedAt            time.Time        `json:"updatedAt"`
+	StartedAt            *time.Time       `json:"startedAt"`
+	SubmittedAt          *time.Time       `json:"submittedAt"`
+	CompletedAt          *time.Time       `json:"completedAt"`
+	CancelledAt          *time.Time       `json:"cancelledAt"`
 }
 
 type auditLogDTO struct {
@@ -90,12 +97,13 @@ type taskPlanSaveInput struct {
 }
 
 type taskPlanItemInput struct {
-	ClientKey      string   `json:"clientKey"`
-	Title          string   `json:"title"`
-	Description    string   `json:"description"`
-	AssigneeUserID *int64   `json:"assigneeUserId"`
-	DueDate        *string  `json:"dueDate"`
-	DependsOn      []string `json:"dependsOn"`
+	ClientKey        string   `json:"clientKey"`
+	Title            string   `json:"title"`
+	Description      string   `json:"description"`
+	AssigneeUserID   *int64   `json:"assigneeUserId"`
+	AssigneeAgentKey *string  `json:"assigneeAgentKey"`
+	DueDate          *string  `json:"dueDate"`
+	DependsOn        []string `json:"dependsOn"`
 }
 
 func makeTaskPlanDTO(plan store.TaskPlan) taskPlanDTO {
@@ -107,14 +115,16 @@ func makeTaskPlanDTO(plan store.TaskPlan) taskPlanDTO {
 		}
 		items = append(items, taskPlanItemDTO{
 			ClientKey: item.ClientKey, Title: item.Title, Description: item.Description,
-			AssigneeUserID: item.AssigneeUserID, DueDate: item.DueDate, DependsOn: deps,
+			AssigneeUserID: item.AssigneeUserID, AssigneeAgentKey: item.AssigneeAgentKey,
+			DueDate: item.DueDate, DependsOn: deps,
 		})
 	}
 	return taskPlanDTO{
 		ID: plan.ID, ProjectID: plan.ProjectID, Status: plan.Status,
 		CreatedBy: plan.CreatedBy, CreatedByName: plan.CreatedByName,
 		ConfirmedBy: plan.ConfirmedBy, ConfirmedByName: plan.ConfirmedByName,
-		ConfirmedAt: plan.ConfirmedAt, CreatedAt: plan.CreatedAt, UpdatedAt: plan.UpdatedAt,
+		ConfirmedAt: plan.ConfirmedAt, SourceAgentRunID: plan.SourceAgentRunID,
+		CreatedAt: plan.CreatedAt, UpdatedAt: plan.UpdatedAt,
 		Items: items,
 	}
 }
@@ -137,26 +147,43 @@ func makeTaskDTO(task store.Task, number int, actorUserID int64) taskDTO {
 		}
 	}
 	actions := make([]string, 0, 3)
+	hasDocument := task.DocumentID != nil
 	switch task.Status {
 	case "todo":
 		canActOnAssignment := task.AssigneeUserID == nil || *task.AssigneeUserID == actorUserID
-		if len(blockedBy) == 0 && canActOnAssignment {
+		if task.AssigneeAgentKey == nil && len(blockedBy) == 0 && canActOnAssignment {
 			actions = append(actions, "start")
 		}
-		actions = append(actions, "cancel")
+		actions = append(actions, "reassign", "cancel")
 	case "in_progress":
-		if task.AssigneeUserID == nil || *task.AssigneeUserID == actorUserID {
+		canHumanSubmit := task.AssigneeAgentKey == nil && (task.AssigneeUserID == nil || *task.AssigneeUserID == actorUserID)
+		if hasDocument {
+			if canHumanSubmit {
+				actions = append(actions, "revise")
+			}
+		} else if canHumanSubmit {
 			actions = append(actions, "submit")
+		}
+		if task.AssigneeAgentKey != nil {
+			actions = append(actions, "retry")
 		}
 		actions = append(actions, "cancel")
 	case "in_review":
 		// v0.2 的规则：任何项目成员都可以验收或退回；没有强制“双人复核”。
-		actions = append(actions, "approve", "reject", "cancel")
+		// 有文档的修订任务由审核接口处理，旧的直接 approve/reject 被禁止，避免绕过审核闸门。
+		if hasDocument {
+			actions = append(actions, "review", "cancel")
+		} else {
+			actions = append(actions, "approve", "reject", "cancel")
+		}
 	}
 	dto := taskDTO{
 		ID: task.ID, ProjectID: task.ProjectID, Number: number, Title: task.Title,
 		Description: task.Description, Status: task.Status, AssigneeUserID: task.AssigneeUserID,
-		DueDate: task.DueDate, IsBlocked: len(blockedBy) > 0, DependsOn: dependsOn, BlockedBy: blockedBy, Actions: actions,
+		AssigneeAgentKey: task.AssigneeAgentKey,
+		DueDate:          task.DueDate, IsBlocked: len(blockedBy) > 0, DependsOn: dependsOn, BlockedBy: blockedBy, Actions: actions,
+		DocumentID: task.DocumentID, LatestRevisionID: task.LatestRevisionID,
+		LatestRevisionNo: task.LatestRevisionNo, LatestRevisionStatus: task.LatestRevisionStatus,
 		CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt, StartedAt: task.StartedAt,
 		SubmittedAt: task.SubmittedAt, CompletedAt: task.CompletedAt, CancelledAt: task.CancelledAt,
 	}
@@ -348,6 +375,21 @@ func normalizeTaskPlanInput(input taskPlanSaveInput, members []store.Member) ([]
 				setError(prefix + "的负责人必须是当前项目成员，请重新选择。")
 			}
 		}
+		var assigneeAgentKey *string
+		if raw.AssigneeAgentKey != nil {
+			key := strings.TrimSpace(*raw.AssigneeAgentKey)
+			switch {
+			case key == "":
+				// 前端“未分配”不提交或提交 null；空字符串也按未分配处理。
+			case !store.IsTaskAgentKey(key):
+				setError(prefix + "的 AI 负责人不是内置 Agent，请重新选择。")
+			case raw.AssigneeUserID != nil:
+				setError(prefix + "只能分配给一位人类成员或一个内置 Agent。")
+			default:
+				value := key
+				assigneeAgentKey = &value
+			}
+		}
 		var dueDate *string
 		if raw.DueDate != nil {
 			trimmed := strings.TrimSpace(*raw.DueDate)
@@ -361,7 +403,8 @@ func normalizeTaskPlanInput(input taskPlanSaveInput, members []store.Member) ([]
 		}
 		normalized = append(normalized, store.PlanItemInput{
 			ClientKey: clientKey, Title: title, Description: description,
-			AssigneeUserID: raw.AssigneeUserID, DueDate: dueDate, DependsOn: make([]string, 0),
+			AssigneeUserID: raw.AssigneeUserID, AssigneeAgentKey: assigneeAgentKey,
+			DueDate: dueDate, DependsOn: make([]string, 0),
 		})
 	}
 
@@ -531,6 +574,8 @@ func (s *Server) handleTaskAction(w http.ResponseWriter, r *http.Request, action
 			writeError(w, http.StatusConflict, "TASK_BLOCKED", "还有前置任务没有完成，这项任务暂时不能开始。", nil)
 		case errors.Is(err, store.ErrNotTaskAssignee):
 			writeError(w, http.StatusForbidden, "NOT_TASK_ASSIGNEE", "只有这项任务的负责人可以执行这个操作。", nil)
+		case errors.Is(err, store.ErrTaskHasDocument):
+			writeError(w, http.StatusConflict, "TASK_HAS_DOCUMENT", "这项任务有修订文档，请到【文档】提交修订或审核。", nil)
 		default:
 			fail(w, "transition task", err)
 		}

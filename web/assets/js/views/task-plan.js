@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import {
+  agentLabel,
   bindDialogChrome,
   countCharacters,
   escapeHTML,
@@ -14,6 +15,14 @@ import {
 
 let keyCounter = 0;
 
+function planOriginText(view) {
+  const plan = view.workspace.plan;
+  const run = (view.workspace.runs || []).find((item) => Number(item.id) === Number(plan?.sourceAgentRunId));
+  return run && run.output && run.output.simulated === false
+    ? '项目经理 Agent 起草 · AI 生成'
+    : '项目经理 Agent 起草 · 模拟';
+}
+
 function newClientKey() {
   keyCounter += 1;
   const random = Math.random().toString(36).slice(2, 6);
@@ -26,6 +35,7 @@ function itemFromServer(item) {
     title: item.title || '',
     description: item.description || '',
     assigneeUserId: item.assigneeUserId ?? null,
+    assigneeAgentKey: item.assigneeAgentKey ?? null,
     dueDate: item.dueDate || '',
     dependsOn: Array.isArray(item.dependsOn) ? [...item.dependsOn] : [],
   };
@@ -70,11 +80,21 @@ function memberName(members, userId) {
   return member ? member.displayName : '待认领';
 }
 
-function assigneeOptions(members, selected) {
+const TASK_AGENT_KEYS = ['research_agent', 'writing_agent'];
+
+function assigneeName(members, item) {
+  if (item.assigneeAgentKey) return agentLabel(item.assigneeAgentKey);
+  return memberName(members, item.assigneeUserId);
+}
+
+function assigneeOptions(members, selected, selectedAgentKey = null) {
   const options = [`<option value="">待认领</option>`];
   for (const member of members) {
     const value = Number(member.userId);
     options.push(`<option value="${value}"${Number(selected) === value ? ' selected' : ''}>${escapeHTML(member.displayName)}${member.role === 'owner' ? '（负责人）' : ''}</option>`);
+  }
+  for (const key of TASK_AGENT_KEYS) {
+    options.push(`<option value="agent:${key}"${selectedAgentKey === key ? ' selected' : ''}>${escapeHTML(agentLabel(key))}（AI）</option>`);
   }
   return options.join('');
 }
@@ -111,7 +131,7 @@ function itemMarkup(item, index, items, members) {
         <div class="field">
           <label for="plan-assignee-${key}">负责人</label>
           <select class="input select" id="plan-assignee-${key}" data-plan-field="assigneeUserId">
-            ${assigneeOptions(members, item.assigneeUserId)}
+            ${assigneeOptions(members, item.assigneeUserId, item.assigneeAgentKey)}
           </select>
         </div>
         <div class="field">
@@ -218,6 +238,7 @@ function editorMarkup(view) {
         <div class="task-page-head__side">
           <span class="plan-status plan-status--draft"><span class="plan-status__dot" aria-hidden="true"></span>草案 · 尚未生效</span>
           <span class="plan-updated">${saved ? `上次保存 ${formatDateTime(plan.updatedAt)}` : '新的方案'}</span>
+          ${plan?.sourceAgentRunId ? `<span class="plan-origin">${icon('spark')}${escapeHTML(planOriginText(view))}</span>` : ''}
         </div>
       </header>
 
@@ -263,7 +284,7 @@ function confirmedMarkup(view) {
           </div>
           ${item.description ? `<p class="confirmed-item__desc">${escapeHTML(item.description)}</p>` : ''}
           <div class="confirmed-item__meta">
-            <span class="confirmed-meta">${icon('users')}${escapeHTML(memberName(members, item.assigneeUserId))}</span>
+            <span class="confirmed-meta">${icon('users')}${escapeHTML(assigneeName(members, item))}</span>
             ${item.dueDate ? `<span class="confirmed-meta">${icon('calendar')}${formatDueDate(item.dueDate)} 截止</span>` : ''}
             ${deps.length > 0 ? `<span class="confirmed-item__deps">前置：${deps.map((title) => escapeHTML(title)).join('、')}</span>` : ''}
           </div>
@@ -292,6 +313,7 @@ function confirmedMarkup(view) {
           <span>共 ${items.length} 个任务</span>
           <span class="meta-dot" aria-hidden="true">·</span>
           <span>确认后的方案保持只读</span>
+          ${plan.sourceAgentRunId ? `<span class="plan-origin plan-origin--inline">${icon('spark')}${escapeHTML(planOriginText(view))}</span>` : ''}
         </div>
         <ol class="confirmed-list">${rows}</ol>
         <div class="plan-footer">
@@ -352,6 +374,7 @@ function normalizeAndValidate(view) {
     title: item.title.replace(/\s+/g, ' ').trim(),
     description: item.description.trim(),
     assigneeUserId: item.assigneeUserId === null || item.assigneeUserId === '' ? null : Number(item.assigneeUserId),
+    assigneeAgentKey: item.assigneeAgentKey || null,
     dueDate: item.dueDate ? item.dueDate : null,
     dependsOn: [...new Set(item.dependsOn)],
   }));
@@ -373,6 +396,14 @@ function normalizeAndValidate(view) {
     }
     if (item.assigneeUserId !== null && !memberIDs.has(item.assigneeUserId)) {
       return { error: `${prefix}的负责人必须是当前项目成员，请重新选择。`, key: item.clientKey, field: 'assigneeUserId' };
+    }
+    if (item.assigneeAgentKey !== null) {
+      if (!TASK_AGENT_KEYS.includes(item.assigneeAgentKey)) {
+        return { error: `${prefix}的 AI 负责人不是内置 Agent，请重新选择。`, key: item.clientKey, field: 'assigneeUserId' };
+      }
+      if (item.assigneeUserId !== null) {
+        return { error: `${prefix}只能分配给一位人类成员或一个内置 Agent。`, key: item.clientKey, field: 'assigneeUserId' };
+      }
     }
     if (item.dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(item.dueDate)) {
       return { error: `${prefix}的截止日期格式不正确。`, key: item.clientKey, field: 'dueDate' };
@@ -455,7 +486,13 @@ function bindEditor(panel, view) {
     } else if (fieldName === 'description') {
       item.description = field.value;
     } else if (fieldName === 'assigneeUserId') {
-      item.assigneeUserId = field.value === '' ? null : Number(field.value);
+      if (field.value.startsWith('agent:')) {
+        item.assigneeUserId = null;
+        item.assigneeAgentKey = field.value.slice('agent:'.length);
+      } else {
+        item.assigneeUserId = field.value === '' ? null : Number(field.value);
+        item.assigneeAgentKey = null;
+      }
     } else if (fieldName === 'dueDate') {
       item.dueDate = field.value;
     }
@@ -616,4 +653,3 @@ export function renderTaskPlanTab(panel, view) {
     requestAnimationFrame(() => panel.querySelector('[data-plan-field="title"]')?.focus());
   });
 }
-

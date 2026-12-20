@@ -1,0 +1,3 @@
+ALTER TABLE projects
+  ADD COLUMN agent_paused BOOLEAN NOT NULL DEFAULT FALSE AFTER status;
+

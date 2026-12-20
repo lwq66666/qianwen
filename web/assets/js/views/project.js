@@ -16,6 +16,9 @@ import {
 } from '../ui.js';
 import { renderTaskPlanTab } from './task-plan.js';
 import { renderTaskBoardTab } from './task-board.js';
+import { renderProjectChatTab } from './project-chat.js';
+import { renderDocumentsTab } from './documents.js';
+import { renderKnowledgeTab } from './knowledge.js';
 
 function memberRow(member, { isOwner, currentUserId }) {
   const canRemove = isOwner && member.role !== 'owner' && member.userId !== currentUserId;
@@ -92,9 +95,9 @@ function removeMemberDialog() {
 function roadmapPanel() {
   return `
     <aside class="roadmap-panel" aria-labelledby="roadmap-title">
-      <p class="eyebrow eyebrow--on-dark">ON DECK / 这个空间的下一步</p>
+      <p class="eyebrow eyebrow--on-dark">SHIP LOG / 同舟第一个完整版本</p>
       <h2 class="roadmap-title" id="roadmap-title">从一张成员名单，<br>长成一支能交付的队伍。</h2>
-      <p class="roadmap-lead">成员与任务地基已经就位。接下来，让 AI 队友上船，并把每一份草稿送进审核闸门。</p>
+      <p class="roadmap-lead">成员、任务、三位内置 Agent、人类审核闸门与知识库已经连成闭环。v1.0 已可交付演示；接下来，是真实检索与更开放的协作。</p>
       <ol class="roadmap-list">
         <li class="roadmap-item is-done">
           <span class="roadmap-item__mark" aria-hidden="true">${icon('check')}</span>
@@ -112,24 +115,40 @@ function roadmapPanel() {
           </div>
           <span class="roadmap-item__tag">已就位</span>
         </li>
-        <li class="roadmap-item">
-          <span class="roadmap-item__mark" aria-hidden="true">03</span>
+        <li class="roadmap-item is-done">
+          <span class="roadmap-item__mark" aria-hidden="true">${icon('check')}</span>
           <div class="roadmap-item__copy">
-            <strong>Agent 队友与运行触发</strong>
-            <span>下一步：Mock 项目经理、调研与写作 Agent</span>
+            <strong>项目经理 Agent 与讨论频道</strong>
+            <span>已就位：填写简报，在讨论中 @项目经理 Agent 起草任务方案</span>
           </div>
-          <span class="roadmap-item__tag">下一步</span>
+          <span class="roadmap-item__tag">已就位</span>
         </li>
-        <li class="roadmap-item">
-          <span class="roadmap-item__mark" aria-hidden="true">04</span>
+        <li class="roadmap-item is-done">
+          <span class="roadmap-item__mark" aria-hidden="true">${icon('check')}</span>
           <div class="roadmap-item__copy">
             <strong>文档修订、审核闸门与知识库</strong>
-            <span>规划中：通过才算定稿，知识库只吸收审核通过的版本</span>
+            <span>已就位：每次提交都是新修订，只有人类批准的内容才进入知识库</span>
           </div>
-          <span class="roadmap-item__tag">规划中</span>
+          <span class="roadmap-item__tag">已就位</span>
+        </li>
+        <li class="roadmap-item is-done">
+          <span class="roadmap-item__mark" aria-hidden="true">${icon('check')}</span>
+          <div class="roadmap-item__copy">
+            <strong>DeepSeek 与运行控制</strong>
+            <span>真实模型 / Mock 可切换；可暂停自动化、取消运行、重试与改派</span>
+          </div>
+          <span class="roadmap-item__tag">已就位</span>
+        </li>
+        <li class="roadmap-item">
+          <span class="roadmap-item__mark" aria-hidden="true">→</span>
+          <div class="roadmap-item__copy">
+            <strong>下一程</strong>
+            <span>真实搜索来源、更多模型与评测、团队通知、开放 API</span>
+          </div>
+          <span class="roadmap-item__tag">后续</span>
         </li>
       </ol>
-      <p class="roadmap-foot">同舟 · 基础版本 v0.2</p>
+      <p class="roadmap-foot">同舟 · v1.0 完整版本</p>
     </aside>`;
 }
 
@@ -174,6 +193,11 @@ function tabMeta(workspace, memberCount) {
   return {
     plan: plan ? (plan.status === 'confirmed' ? '已确认' : '草案') : '未创建',
     board: String((workspace.tasks || []).filter((task) => task.status !== 'cancelled').length),
+    docs: String((workspace.documents || []).length),
+    knowledge: String((workspace.documents || []).reduce((count, doc) => count + (doc.revisions || []).filter((rev) => rev.status === 'approved').length, 0)),
+    chat: (workspace.runs || []).some((run) => run.status === 'queued' || run.status === 'running')
+      ? '运行中'
+      : String((workspace.messages || []).length),
     team: String(memberCount),
   };
 }
@@ -196,6 +220,9 @@ function tabsMarkup(active, meta) {
       <div class="project-tabs__list" role="tablist" aria-label="项目空间视图">
         ${tabButton('plan', '任务方案', 'plan', active, meta.plan)}
         ${tabButton('board', '任务看板', 'board', active, meta.board)}
+        ${tabButton('docs', '文档', 'file', active, meta.docs)}
+        ${tabButton('knowledge', '知识库', 'book', active, meta.knowledge)}
+        ${tabButton('chat', '讨论', 'chat', active, meta.chat)}
         ${tabButton('team', '成员与概览', 'users', active, meta.team)}
       </div>
     </div>`;
@@ -330,6 +357,7 @@ function bindProjectPage(panel, ctx, project, members, user, workspace, initialT
   // 标签按钮与内容面板是兄弟节点；按钮位于 panel 外，必须从页面范围选取。
   const tabs = Array.from(document.querySelectorAll('[data-project-tab]'));
   let activeTab = null;
+  let autoRefreshTimer = null;
   const view = {
     project,
     members,
@@ -337,6 +365,11 @@ function bindProjectPage(panel, ctx, project, members, user, workspace, initialT
     workspace,
     ctx,
     selectTab: (tab) => selectTab(tab),
+    updateTabMeta: (key, value) => {
+      const button = tabs.find((item) => item.dataset.projectTab === key);
+      const meta = button?.querySelector('.project-tab__meta');
+      if (meta) meta.textContent = value;
+    },
   };
 
   function paintTab(tab) {
@@ -345,6 +378,12 @@ function bindProjectPage(panel, ctx, project, members, user, workspace, initialT
       renderTaskPlanTab(panel, view);
     } else if (tab === 'board') {
       renderTaskBoardTab(panel, view);
+    } else if (tab === 'docs') {
+      renderDocumentsTab(panel, view);
+    } else if (tab === 'knowledge') {
+      renderKnowledgeTab(panel, view);
+    } else if (tab === 'chat') {
+      renderProjectChatTab(panel, view);
     } else {
       panel.innerHTML = teamTabMarkup(project, members, user);
       bindTeamTab(panel, ctx, project);
@@ -352,7 +391,7 @@ function bindProjectPage(panel, ctx, project, members, user, workspace, initialT
   }
 
   function selectTab(tab, { focusTab = false, updateUrl = true } = {}) {
-    if (!['plan', 'board', 'team'].includes(tab)) return;
+    if (!['plan', 'board', 'docs', 'knowledge', 'chat', 'team'].includes(tab)) return;
     const isFirstPaint = activeTab === null;
     if (!isFirstPaint && tab === activeTab) {
       if (focusTab) tabs.find((button) => button.dataset.projectTab === tab)?.focus();
@@ -365,12 +404,14 @@ function bindProjectPage(panel, ctx, project, members, user, workspace, initialT
       button.setAttribute('aria-selected', String(selected));
       button.tabIndex = selected ? 0 : -1;
     });
+    tabs.find((button) => button.dataset.projectTab === tab)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (updateUrl) {
       const url = new URL(window.location.href);
       url.searchParams.set('tab', tab);
       window.history.replaceState(null, '', url.pathname + url.search + url.hash);
     }
     paintTab(tab);
+    scheduleAutomationRefresh();
     if (focusTab) tabs.find((button) => button.dataset.projectTab === tab)?.focus();
   }
 
@@ -393,6 +434,20 @@ function bindProjectPage(panel, ctx, project, members, user, workspace, initialT
   });
 
   selectTab(initialTab);
+
+  function scheduleAutomationRefresh() {
+    window.clearTimeout(autoRefreshTimer);
+    if (!['board', 'docs'].includes(activeTab)) return;
+    const activeRun = (workspace.runs || []).some((run) => run.status === 'queued' || run.status === 'running');
+    const waitingAgentTask = (workspace.tasks || []).some(
+      (task) => task.assigneeAgentKey && task.status === 'todo' && !task.isBlocked,
+    );
+    if (!activeRun && !waitingAgentTask) return;
+    autoRefreshTimer = window.setTimeout(() => {
+      if (!panel.isConnected || document.querySelector('dialog[open]')) return;
+      if (['board', 'docs'].includes(activeTab)) ctx.refresh();
+    }, 1600);
+  }
 }
 
 function missingContent() {
@@ -462,18 +517,29 @@ export async function renderProject(root, ctx, projectId) {
 
   let workspace;
   try {
-    const [planResult, tasksResult, logsResult] = await Promise.all([
+    const [planResult, tasksResult, logsResult, briefResult, messagesResult, runsResult, documentsResult] = await Promise.all([
       api.getTaskPlan(projectId).catch((error) => {
         if (error.code === 'PLAN_NOT_FOUND') return null;
         throw error;
       }),
       api.listTasks(projectId),
       api.listAuditLogs(projectId, 20),
+      api.getBrief(projectId).catch((error) => {
+        if (error.code === 'BRIEF_NOT_FOUND') return null;
+        throw error;
+      }),
+      api.listMessages(projectId),
+      api.listAgentRuns(projectId, 10),
+      api.listDocuments(projectId),
     ]);
     workspace = {
       plan: planResult,
       tasks: tasksResult.tasks || [],
       logs: logsResult.logs || [],
+      brief: briefResult,
+      messages: messagesResult.messages || [],
+      runs: runsResult.runs || [],
+      documents: documentsResult.documents || [],
       planDraft: null,
     };
   } catch (error) {
@@ -492,7 +558,7 @@ export async function renderProject(root, ctx, projectId) {
   const { project, members } = detail;
   document.title = `${project.name} · 同舟`;
   const requested = new URLSearchParams(window.location.search).get('tab');
-  const initialTab = ['plan', 'board', 'team'].includes(requested)
+  const initialTab = ['plan', 'board', 'docs', 'knowledge', 'chat', 'team'].includes(requested)
     ? requested
     : (workspace.tasks.length > 0 ? 'board' : 'plan');
   root.innerHTML = appShell(ctx.user, projectPageMarkup(project, members, ctx.user, initialTab, workspace));

@@ -16,6 +16,7 @@ type projectDTO struct {
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
 	Status      string    `json:"status"`
+	AgentPaused bool      `json:"agentPaused"`
 	Role        string    `json:"role"`
 	OwnerID     int64     `json:"ownerId"`
 	OwnerName   string    `json:"ownerName"`
@@ -34,7 +35,7 @@ type memberDTO struct {
 
 func makeProjectDTO(p store.Project) projectDTO {
 	return projectDTO{
-		ID: p.ID, Name: p.Name, Description: p.Description, Status: p.Status, Role: p.Role,
+		ID: p.ID, Name: p.Name, Description: p.Description, Status: p.Status, AgentPaused: p.AgentPaused, Role: p.Role,
 		OwnerID: p.OwnerID, OwnerName: p.OwnerName, MemberCount: p.MemberCount,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}

@@ -20,6 +20,13 @@ type Config struct {
 	SessionTTL   time.Duration
 	CookieSecure bool
 	BcryptCost   int
+	// AgentProvider 是内置 Agent 的模型运行时：mock 或 deepseek。
+	// DeepSeek 的密钥只从环境变量/.env 读取，绝不写入仓库或响应。
+	AgentProvider       string
+	DeepSeekAPIKey      string
+	DeepSeekBaseURL     string
+	DeepSeekModel       string
+	AgentRequestTimeout time.Duration
 }
 
 // LoadDotEnv 读取简单的 KEY=VALUE 文件，并且不覆盖已经存在的环境变量。
@@ -65,11 +72,16 @@ func LoadDotEnv(path string) error {
 // Load 从环境变量构造配置，并校验/补全数据库连接串。
 func Load() (Config, error) {
 	cfg := Config{
-		Addr:         envOr("APP_ADDR", "127.0.0.1:8080"),
-		DatabaseDSN:  envOr("DATABASE_DSN", defaultDSN),
-		SessionTTL:   7 * 24 * time.Hour,
-		CookieSecure: false,
-		BcryptCost:   12,
+		Addr:                envOr("APP_ADDR", "127.0.0.1:8080"),
+		DatabaseDSN:         envOr("DATABASE_DSN", defaultDSN),
+		SessionTTL:          7 * 24 * time.Hour,
+		CookieSecure:        false,
+		BcryptCost:          12,
+		AgentProvider:       strings.ToLower(strings.TrimSpace(envOr("AGENT_PROVIDER", "mock"))),
+		DeepSeekAPIKey:      strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")),
+		DeepSeekBaseURL:     strings.TrimRight(envOr("DEEPSEEK_BASE_URL", "https://api.deepseek.com"), "/"),
+		DeepSeekModel:       envOr("DEEPSEEK_MODEL", "deepseek-chat"),
+		AgentRequestTimeout: 90 * time.Second,
 	}
 
 	if cfg.Addr == "" {
@@ -101,6 +113,23 @@ func Load() (Config, error) {
 			return Config{}, errors.New("BCRYPT_COST 必须是 4 到 14 之间的整数")
 		}
 		cfg.BcryptCost = v
+	}
+
+	if cfg.AgentProvider != "mock" && cfg.AgentProvider != "deepseek" {
+		return Config{}, errors.New("AGENT_PROVIDER 只能是 mock 或 deepseek")
+	}
+	if cfg.AgentProvider == "deepseek" && cfg.DeepSeekAPIKey == "" {
+		return Config{}, errors.New("AGENT_PROVIDER=deepseek 时必须设置 DEEPSEEK_API_KEY")
+	}
+	if raw := os.Getenv("AGENT_REQUEST_TIMEOUT"); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("AGENT_REQUEST_TIMEOUT 格式不正确: %w", err)
+		}
+		if d < 10*time.Second || d > 300*time.Second {
+			return Config{}, errors.New("AGENT_REQUEST_TIMEOUT 必须在 10s 到 300s 之间")
+		}
+		cfg.AgentRequestTimeout = d
 	}
 
 	dsn, err := normalizeDSN(cfg.DatabaseDSN)

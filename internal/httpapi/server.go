@@ -91,6 +91,23 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /api/projects/{id}/tasks", s.requireAuth(s.handleListTasks))
 	mux.Handle("GET /api/projects/{id}/audit-logs", s.requireAuth(s.handleListAuditLogs))
 
+	mux.Handle("GET /api/projects/{id}/brief", s.requireAuth(s.handleGetBrief))
+	mux.Handle("PUT /api/projects/{id}/brief", s.requireAuth(s.handleSaveBrief))
+	mux.Handle("GET /api/projects/{id}/messages", s.requireAuth(s.handleListMessages))
+	mux.Handle("POST /api/projects/{id}/messages", s.requireAuth(s.handlePostMessage))
+	mux.Handle("GET /api/projects/{id}/agent-runs", s.requireAuth(s.handleListAgentRuns))
+	mux.Handle("POST /api/projects/{id}/agent-pause", s.requireAuth(s.handleSetAgentPaused))
+	mux.Handle("POST /api/projects/{id}/agent-runs/{runId}/cancel", s.requireAuth(s.handleCancelAgentRun))
+	mux.Handle("POST /api/projects/{id}/tasks/{taskId}/reassign", s.requireAuth(s.handleReassignTask))
+	mux.Handle("POST /api/projects/{id}/tasks/{taskId}/agent-retry", s.requireAuth(s.handleRetryAgentTask))
+
+	mux.Handle("GET /api/projects/{id}/documents", s.requireAuth(s.handleListDocuments))
+	mux.Handle("POST /api/projects/{id}/documents", s.requireAuth(s.handleCreateDocument))
+	mux.Handle("POST /api/projects/{id}/documents/{docId}/revisions", s.requireAuth(s.handleAddDocumentRevision))
+	mux.Handle("POST /api/projects/{id}/documents/{docId}/revisions/{revisionId}/approve", s.requireAuth(s.handleApproveDocumentRevision))
+	mux.Handle("POST /api/projects/{id}/documents/{docId}/revisions/{revisionId}/reject", s.requireAuth(s.handleRejectDocumentRevision))
+	mux.Handle("GET /api/projects/{id}/knowledge", s.requireAuth(s.handleKnowledgeSearch))
+
 	mux.Handle("POST /api/tasks/{id}/start", s.requireAuth(s.handleTaskStart))
 	mux.Handle("POST /api/tasks/{id}/submit", s.requireAuth(s.handleTaskSubmit))
 	mux.Handle("POST /api/tasks/{id}/approve", s.requireAuth(s.handleTaskApprove))

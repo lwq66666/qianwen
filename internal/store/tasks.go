@@ -22,41 +22,47 @@ type TaskRef struct {
 }
 
 type Task struct {
-	ID                int64
-	ProjectID         int64
-	PlanID            int64
-	SourceItemID      int64
-	Title             string
-	Description       string
-	Status            string
-	AssigneeUserID    *int64
-	DueDate           *string
-	CreatedBy         int64
-	LastReviewComment *string
-	ReviewedBy        *int64
-	ReviewedAt        *time.Time
-	StartedAt         *time.Time
-	SubmittedAt       *time.Time
-	CompletedAt       *time.Time
-	CancelledAt       *time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	DependsOn         []TaskRef
+	ID                   int64
+	ProjectID            int64
+	PlanID               int64
+	SourceItemID         int64
+	Title                string
+	Description          string
+	Status               string
+	AssigneeUserID       *int64
+	AssigneeAgentKey     *string
+	DueDate              *string
+	CreatedBy            int64
+	LastReviewComment    *string
+	ReviewedBy           *int64
+	ReviewedAt           *time.Time
+	StartedAt            *time.Time
+	SubmittedAt          *time.Time
+	CompletedAt          *time.Time
+	CancelledAt          *time.Time
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	DependsOn            []TaskRef
+	DocumentID           *int64
+	LatestRevisionID     *int64
+	LatestRevisionNo     *int
+	LatestRevisionStatus string
 }
 
 const taskColumns = `
-	t.id, t.project_id, t.plan_id, t.source_item_id, t.title, t.description, t.assignee_user_id, t.due_date,
+	t.id, t.project_id, t.plan_id, t.source_item_id, t.title, t.description, t.assignee_user_id, t.assignee_agent_key, t.due_date,
 	t.status, t.created_by, t.last_review_comment, t.reviewed_by, t.reviewed_at, t.started_at, t.submitted_at,
 	t.completed_at, t.cancelled_at, t.created_at, t.updated_at`
 
 func scanTask(row scanner) (*Task, error) {
 	var task Task
 	var assignee, reviewedBy sql.NullInt64
+	var assigneeAgent sql.NullString
 	var lastComment sql.NullString
 	var dueDate, reviewedAt, startedAt, submittedAt, completedAt, cancelledAt sql.NullTime
 	err := row.Scan(
 		&task.ID, &task.ProjectID, &task.PlanID, &task.SourceItemID, &task.Title, &task.Description,
-		&assignee, &dueDate, &task.Status, &task.CreatedBy, &lastComment, &reviewedBy, &reviewedAt,
+		&assignee, &assigneeAgent, &dueDate, &task.Status, &task.CreatedBy, &lastComment, &reviewedBy, &reviewedAt,
 		&startedAt, &submittedAt, &completedAt, &cancelledAt, &task.CreatedAt, &task.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -66,6 +72,10 @@ func scanTask(row scanner) (*Task, error) {
 		return nil, err
 	}
 	task.AssigneeUserID = int64Pointer(assignee)
+	if assigneeAgent.Valid {
+		key := assigneeAgent.String
+		task.AssigneeAgentKey = &key
+	}
 	task.ReviewedBy = int64Pointer(reviewedBy)
 	if lastComment.Valid {
 		comment := lastComment.String
@@ -141,11 +151,11 @@ func listTasks(ctx context.Context, q queryer, projectID int64) ([]Task, error) 
 	if err != nil {
 		return nil, err
 	}
-	defer depRows.Close()
 	for depRows.Next() {
 		var taskID int64
 		var ref TaskRef
 		if err := depRows.Scan(&taskID, &ref.ID, &ref.Title, &ref.Status); err != nil {
+			depRows.Close()
 			return nil, err
 		}
 		if index, ok := indexByID[taskID]; ok {
@@ -153,6 +163,46 @@ func listTasks(ctx context.Context, q queryer, projectID int64) ([]Task, error) 
 		}
 	}
 	if err := depRows.Err(); err != nil {
+		depRows.Close()
+		return nil, err
+	}
+	depRows.Close()
+
+	docRows, err := q.QueryContext(ctx, `
+		SELECT d.task_id, d.id, r.id, r.revision_no, r.status
+		FROM documents d
+		LEFT JOIN document_revisions r ON r.id = (
+			SELECT r2.id FROM document_revisions r2
+			WHERE r2.document_id = d.id
+			ORDER BY r2.revision_no DESC, r2.id DESC
+			LIMIT 1
+		)
+		WHERE d.project_id = ?`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer docRows.Close()
+	for docRows.Next() {
+		var taskID, documentID int64
+		var revisionID sql.NullInt64
+		var revisionNo sql.NullInt64
+		var revisionStatus sql.NullString
+		if err := docRows.Scan(&taskID, &documentID, &revisionID, &revisionNo, &revisionStatus); err != nil {
+			return nil, err
+		}
+		if index, ok := indexByID[taskID]; ok {
+			tasks[index].DocumentID = &documentID
+			tasks[index].LatestRevisionID = int64Pointer(revisionID)
+			if revisionNo.Valid {
+				no := int(revisionNo.Int64)
+				tasks[index].LatestRevisionNo = &no
+			}
+			if revisionStatus.Valid {
+				tasks[index].LatestRevisionStatus = revisionStatus.String
+			}
+		}
+	}
+	if err := docRows.Err(); err != nil {
 		return nil, err
 	}
 	return tasks, nil
@@ -179,6 +229,15 @@ func (s *Store) TransitionTask(ctx context.Context, taskID, actorUserID int64, a
 		}
 		return nil, err
 	}
+	var documentID int64
+	docErr := tx.QueryRowContext(ctx, `SELECT id FROM documents WHERE task_id = ? LIMIT 1`, taskID).Scan(&documentID)
+	hasDocument := docErr == nil
+	if docErr != nil && !errors.Is(docErr, sql.ErrNoRows) {
+		return nil, docErr
+	}
+	if hasDocument && (action == "submit" || action == "approve" || action == "reject") {
+		return nil, ErrTaskHasDocument
+	}
 
 	var auditAction, summary string
 	var details any
@@ -186,6 +245,9 @@ func (s *Store) TransitionTask(ctx context.Context, taskID, actorUserID int64, a
 	case "start":
 		if task.Status != "todo" {
 			return nil, ErrInvalidTaskTransition
+		}
+		if task.AssigneeAgentKey != nil {
+			return nil, ErrNotTaskAssignee
 		}
 		if err := ensureTaskDependenciesDone(ctx, tx, task.ID); err != nil {
 			return nil, err
@@ -209,6 +271,9 @@ func (s *Store) TransitionTask(ctx context.Context, taskID, actorUserID int64, a
 	case "submit":
 		if task.Status != "in_progress" {
 			return nil, ErrInvalidTaskTransition
+		}
+		if task.AssigneeAgentKey != nil {
+			return nil, ErrNotTaskAssignee
 		}
 		// 已分配任务只有负责人能提交；负责人被移出项目后任务可能处于“已开始但未分配”状态，
 		// 此时任何项目成员都可以接手提交，避免出现永远无法推进的任务。
@@ -260,6 +325,14 @@ func (s *Store) TransitionTask(ctx context.Context, taskID, actorUserID int64, a
 			UPDATE tasks SET status = 'cancelled', cancelled_at = ?, updated_at = ? WHERE id = ?`,
 			now, now, taskID); err != nil {
 			return nil, err
+		}
+		if hasDocument {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE document_revisions
+				SET status = 'changes_requested', reviewed_at = ?, review_comment = '任务已取消，修订不再继续审核。'
+				WHERE document_id = ? AND status = 'pending'`, now, documentID); err != nil {
+				return nil, err
+			}
 		}
 		auditAction = "task.cancelled"
 		summary = fmt.Sprintf("取消了任务「%s」", task.Title)

@@ -110,6 +110,57 @@ export const api = {
     `/api/projects/${encodeURIComponent(id)}/audit-logs?limit=${encodeURIComponent(limit)}`,
   ),
 
+  getBrief: (id) => request(`/api/projects/${encodeURIComponent(id)}/brief`),
+  saveBrief: (id, input) => request(`/api/projects/${encodeURIComponent(id)}/brief`, {
+    method: 'PUT',
+    body: input,
+  }),
+  listMessages: (id) => request(`/api/projects/${encodeURIComponent(id)}/messages`),
+  sendMessage: (id, body) => request(`/api/projects/${encodeURIComponent(id)}/messages`, {
+    method: 'POST',
+    body: { body },
+  }),
+  listAgentRuns: (id, limit = 10) => request(
+    `/api/projects/${encodeURIComponent(id)}/agent-runs?limit=${encodeURIComponent(limit)}`,
+  ),
+
+  listDocuments: (id) => request(`/api/projects/${encodeURIComponent(id)}/documents`),
+  createDocument: (id, input) => request(`/api/projects/${encodeURIComponent(id)}/documents`, {
+    method: 'POST',
+    body: input,
+  }),
+  addDocumentRevision: (id, documentId, content) => request(
+    `/api/projects/${encodeURIComponent(id)}/documents/${encodeURIComponent(documentId)}/revisions`,
+    { method: 'POST', body: { content } },
+  ),
+  approveDocumentRevision: (id, documentId, revisionId, comment = '') => request(
+    `/api/projects/${encodeURIComponent(id)}/documents/${encodeURIComponent(documentId)}/revisions/${encodeURIComponent(revisionId)}/approve`,
+    { method: 'POST', body: { comment } },
+  ),
+  rejectDocumentRevision: (id, documentId, revisionId, comment) => request(
+    `/api/projects/${encodeURIComponent(id)}/documents/${encodeURIComponent(documentId)}/revisions/${encodeURIComponent(revisionId)}/reject`,
+    { method: 'POST', body: { comment } },
+  ),
+  searchKnowledge: (id, query = '', limit = 20) => request(
+    `/api/projects/${encodeURIComponent(id)}/knowledge?q=${encodeURIComponent(query)}&limit=${encodeURIComponent(limit)}`,
+  ),
+  setAgentPaused: (id, paused) => request(`/api/projects/${encodeURIComponent(id)}/agent-pause`, {
+    method: 'POST',
+    body: { paused },
+  }),
+  cancelAgentRun: (id, runId) => request(
+    `/api/projects/${encodeURIComponent(id)}/agent-runs/${encodeURIComponent(runId)}/cancel`,
+    { method: 'POST' },
+  ),
+  reassignTask: (id, taskId, target) => request(
+    `/api/projects/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/reassign`,
+    { method: 'POST', body: target },
+  ),
+  retryAgentTask: (id, taskId) => request(
+    `/api/projects/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/agent-retry`,
+    { method: 'POST' },
+  ),
+
   startTask: (taskId) => request(`/api/tasks/${encodeURIComponent(taskId)}/start`, { method: 'POST' }),
   submitTask: (taskId) => request(`/api/tasks/${encodeURIComponent(taskId)}/submit`, { method: 'POST' }),
   approveTask: (taskId) => request(`/api/tasks/${encodeURIComponent(taskId)}/approve`, { method: 'POST' }),

@@ -36,11 +36,16 @@ func insertAudit(ctx context.Context, q execer, projectID, actorUserID int64, ac
 		return err
 	}
 
+	return insertAuditActor(ctx, q, projectID, &actorUserID, actorName, action, entityType, entityID, summary, details, now)
+}
+
+// insertAuditActor 允许系统/Agent 事件使用 nil actorUserID 加姓名快照，也供人类事件复用。
+func insertAuditActor(ctx context.Context, q execer, projectID int64, actorUserID *int64, actorName, action, entityType string, entityID int64, summary string, details any, now time.Time) error {
 	var detailsValue any
 	if details != nil {
 		detailsValue = details
 	}
-	_, err = q.ExecContext(ctx, `
+	_, err := q.ExecContext(ctx, `
 		INSERT INTO audit_logs
 			(project_id, actor_user_id, actor_display_name, action_code, entity_type, entity_id, summary, details, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,

@@ -1,0 +1,27 @@
+CREATE TABLE agent_runs (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  project_id BIGINT UNSIGNED NOT NULL,
+  agent_key VARCHAR(40) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  triggered_by_user_id BIGINT UNSIGNED NULL,
+  triggered_by_name VARCHAR(60) NOT NULL,
+  trigger_message_id BIGINT UNSIGNED NULL,
+  brief_revision_id BIGINT UNSIGNED NULL,
+  status ENUM('queued', 'running', 'succeeded', 'failed') NOT NULL DEFAULT 'queued',
+  attempt_count INT UNSIGNED NOT NULL DEFAULT 0,
+  input_json JSON NOT NULL,
+  output_json JSON NULL,
+  error_message VARCHAR(500) NULL,
+  created_at DATETIME(3) NOT NULL,
+  started_at DATETIME(3) NULL,
+  finished_at DATETIME(3) NULL,
+  updated_at DATETIME(3) NOT NULL,
+  PRIMARY KEY (id),
+  KEY idx_agent_runs_project (project_id, id),
+  KEY idx_agent_runs_status (status, id),
+  KEY idx_agent_runs_trigger_message (trigger_message_id),
+  KEY idx_agent_runs_brief (brief_revision_id),
+  CONSTRAINT fk_agent_runs_project FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE,
+  CONSTRAINT fk_agent_runs_triggered_by FOREIGN KEY (triggered_by_user_id) REFERENCES users (id) ON DELETE SET NULL,
+  CONSTRAINT fk_agent_runs_brief FOREIGN KEY (brief_revision_id) REFERENCES project_brief_revisions (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+

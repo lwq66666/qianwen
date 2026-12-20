@@ -16,38 +16,41 @@ var (
 )
 
 type TaskPlan struct {
-	ID              int64
-	ProjectID       int64
-	Status          string
-	CreatedBy       int64
-	CreatedByName   string
-	ConfirmedBy     *int64
-	ConfirmedByName string
-	ConfirmedAt     *time.Time
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	Items           []TaskPlanItem
+	ID               int64
+	ProjectID        int64
+	Status           string
+	CreatedBy        int64
+	CreatedByName    string
+	ConfirmedBy      *int64
+	ConfirmedByName  string
+	ConfirmedAt      *time.Time
+	SourceAgentRunID *int64
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	Items            []TaskPlanItem
 }
 
 type TaskPlanItem struct {
-	ID             int64
-	ClientKey      string
-	Title          string
-	Description    string
-	AssigneeUserID *int64
-	DueDate        *string
-	DependsOn      []string
+	ID               int64
+	ClientKey        string
+	Title            string
+	Description      string
+	AssigneeUserID   *int64
+	AssigneeAgentKey *string
+	DueDate          *string
+	DependsOn        []string
 }
 
 // PlanItemInput 是已经由 HTTP 层完成格式/成员校验的方案项。
 // 依赖用 clientKey 表示，确认时再由 store 映射到正式任务 ID。
 type PlanItemInput struct {
-	ClientKey      string
-	Title          string
-	Description    string
-	AssigneeUserID *int64
-	DueDate        *string
-	DependsOn      []string
+	ClientKey        string
+	Title            string
+	Description      string
+	AssigneeUserID   *int64
+	AssigneeAgentKey *string
+	DueDate          *string
+	DependsOn        []string
 }
 
 type queryer interface {
@@ -62,7 +65,7 @@ func (s *Store) GetTaskPlan(ctx context.Context, projectID int64) (*TaskPlan, er
 func getTaskPlan(ctx context.Context, q queryer, projectID int64) (*TaskPlan, error) {
 	row := q.QueryRowContext(ctx, `
 		SELECT p.id, p.project_id, p.status, p.created_by, creator.display_name,
-		       p.confirmed_by, COALESCE(confirmer.display_name, ''), p.confirmed_at,
+		       p.confirmed_by, COALESCE(confirmer.display_name, ''), p.confirmed_at, p.source_agent_run_id,
 		       p.created_at, p.updated_at
 		FROM task_plans p
 		JOIN users creator ON creator.id = p.created_by
@@ -73,9 +76,10 @@ func getTaskPlan(ctx context.Context, q queryer, projectID int64) (*TaskPlan, er
 	var plan TaskPlan
 	var confirmedBy sql.NullInt64
 	var confirmedAt sql.NullTime
+	var sourceAgentRunID sql.NullInt64
 	err := row.Scan(
 		&plan.ID, &plan.ProjectID, &plan.Status, &plan.CreatedBy, &plan.CreatedByName,
-		&confirmedBy, &plan.ConfirmedByName, &confirmedAt, &plan.CreatedAt, &plan.UpdatedAt,
+		&confirmedBy, &plan.ConfirmedByName, &confirmedAt, &sourceAgentRunID, &plan.CreatedAt, &plan.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -90,9 +94,13 @@ func getTaskPlan(ctx context.Context, q queryer, projectID int64) (*TaskPlan, er
 		t := confirmedAt.Time
 		plan.ConfirmedAt = &t
 	}
+	if sourceAgentRunID.Valid {
+		id := sourceAgentRunID.Int64
+		plan.SourceAgentRunID = &id
+	}
 
 	rows, err := q.QueryContext(ctx, `
-		SELECT id, client_key, title, description, assignee_user_id, due_date
+		SELECT id, client_key, title, description, assignee_user_id, assignee_agent_key, due_date
 		FROM task_plan_items
 		WHERE plan_id = ?
 		ORDER BY position ASC, id ASC`, plan.ID)
@@ -104,14 +112,19 @@ func getTaskPlan(ctx context.Context, q queryer, projectID int64) (*TaskPlan, er
 	for rows.Next() {
 		var item TaskPlanItem
 		var assignee sql.NullInt64
+		var assigneeAgent sql.NullString
 		var dueDate sql.NullTime
-		if err := rows.Scan(&item.ID, &item.ClientKey, &item.Title, &item.Description, &assignee, &dueDate); err != nil {
+		if err := rows.Scan(&item.ID, &item.ClientKey, &item.Title, &item.Description, &assignee, &assigneeAgent, &dueDate); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		if assignee.Valid {
 			id := assignee.Int64
 			item.AssigneeUserID = &id
+		}
+		if assigneeAgent.Valid {
+			key := assigneeAgent.String
+			item.AssigneeAgentKey = &key
 		}
 		if dueDate.Valid {
 			date := dueDate.Time.UTC().Format("2006-01-02")
@@ -201,35 +214,8 @@ func (s *Store) SaveTaskPlanDraft(ctx context.Context, projectID, actorUserID in
 		return nil, err
 	}
 
-	itemIDs := make(map[string]int64, len(items))
-	for index, item := range items {
-		res, err := tx.ExecContext(ctx, `
-			INSERT INTO task_plan_items
-				(plan_id, client_key, position, title, description, assignee_user_id, due_date)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			planID, item.ClientKey, index, item.Title, item.Description, item.AssigneeUserID, item.DueDate)
-		if err != nil {
-			return nil, normalizeError(err)
-		}
-		id, err := res.LastInsertId()
-		if err != nil {
-			return nil, err
-		}
-		itemIDs[item.ClientKey] = id
-	}
-	for _, item := range items {
-		itemID := itemIDs[item.ClientKey]
-		for _, dependencyKey := range item.DependsOn {
-			dependencyID, ok := itemIDs[dependencyKey]
-			if !ok {
-				return nil, fmt.Errorf("store: dependency %q of %q not found", dependencyKey, item.ClientKey)
-			}
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO task_plan_dependencies (plan_id, item_id, depends_on_item_id)
-				VALUES (?, ?, ?)`, planID, itemID, dependencyID); err != nil {
-				return nil, normalizeError(err)
-			}
-		}
+	if err := insertPlanItems(ctx, tx, planID, items); err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE task_plans SET updated_at = ? WHERE id = ?`, now, planID); err != nil {
 		return nil, err
@@ -241,6 +227,42 @@ func (s *Store) SaveTaskPlanDraft(ctx context.Context, projectID, actorUserID in
 		return nil, err
 	}
 	return s.GetTaskPlan(ctx, projectID)
+}
+
+// insertPlanItems 插入方案项及它们之间的 clientKey 依赖。
+// 调用方必须已在事务中完成方案行/项目行锁与输入合法性校验。
+func insertPlanItems(ctx context.Context, tx *sql.Tx, planID int64, items []PlanItemInput) error {
+	itemIDs := make(map[string]int64, len(items))
+	for index, item := range items {
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO task_plan_items
+				(plan_id, client_key, position, title, description, assignee_user_id, assignee_agent_key, due_date)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			planID, item.ClientKey, index, item.Title, item.Description, item.AssigneeUserID, item.AssigneeAgentKey, item.DueDate)
+		if err != nil {
+			return normalizeError(err)
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		itemIDs[item.ClientKey] = id
+	}
+	for _, item := range items {
+		itemID := itemIDs[item.ClientKey]
+		for _, dependencyKey := range item.DependsOn {
+			dependencyID, ok := itemIDs[dependencyKey]
+			if !ok {
+				return fmt.Errorf("store: dependency %q of %q not found", dependencyKey, item.ClientKey)
+			}
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO task_plan_dependencies (plan_id, item_id, depends_on_item_id)
+				VALUES (?, ?, ?)`, planID, itemID, dependencyID); err != nil {
+				return normalizeError(err)
+			}
+		}
+	}
+	return nil
 }
 
 // ConfirmTaskPlan 在一个事务里把草案固化为正式任务和任务依赖。
@@ -285,10 +307,10 @@ func (s *Store) ConfirmTaskPlan(ctx context.Context, projectID, actorUserID int6
 	for _, item := range plan.Items {
 		res, err := tx.ExecContext(ctx, `
 			INSERT INTO tasks
-				(project_id, plan_id, source_item_id, title, description, assignee_user_id, due_date,
+				(project_id, plan_id, source_item_id, title, description, assignee_user_id, assignee_agent_key, due_date,
 				 status, created_by, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, 'todo', ?, ?, ?)`,
-			projectID, plan.ID, item.ID, item.Title, item.Description, item.AssigneeUserID, item.DueDate,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'todo', ?, ?, ?)`,
+			projectID, plan.ID, item.ID, item.Title, item.Description, item.AssigneeUserID, item.AssigneeAgentKey, item.DueDate,
 			actorUserID, now, now)
 		if err != nil {
 			return nil, nil, normalizeError(err)

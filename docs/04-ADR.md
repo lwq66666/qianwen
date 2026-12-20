@@ -69,7 +69,7 @@
 
 ## ADR-005 · 人类与 Agent 共用成员呈现，不共用认证与权威
 
-**状态：** 已采纳·待实现 Agent 部分（v0.2 的项目成员与任务执行者仍只有人类；联合成员/服务身份留到 v0.3）
+**状态：** 已采纳·v1.0 已实现内置三类 Agent（项目经理、调研、写作校对）；它们只以消息作者、文档修订作者与运行记录身份出现，仍不是 `users` 账号或项目成员。联合成员展示/服务身份仍留到后续。
 
 **背景：** 产品要求 Agent 是项目成员；但如果把 Agent 当同一种账号，会允许其登录、被授予任意权限甚至审批自己。
 
@@ -84,7 +84,7 @@
 
 ## ADR-006 · 审核以修订为单位；知识库 = approved 修订的读取视图
 
-**状态：** 已采纳·部分实现（v0.2 已实现任务级状态、方案确认、退回意见与审计；文档修订/approved-only 知识库待实现）
+**状态：** 已采纳·v1.0 已实现文档修订、人类通过/退回闸门、任务联动与 approved-only 知识库。v1.0 的修订只追加、批准后锁定当前任务/文档；版本对比/合并与多方案仍未实现。
 
 **背景：** 初稿把文档级状态、任务状态混用，并计划共享文档库与知识库两份存储；这会造成版本漂移与未审核内容泄露。
 
@@ -101,7 +101,7 @@
 
 ## ADR-007 · Mock-first AgentRunner、显式触发与事务性任务派发
 
-**状态：** 已采纳·部分实现（v0.2 已实现任务状态机与确认事务；Mock/LLM Runner、job 队列与自动派发待实现）
+**状态：** 已采纳·v1.0 已实现受控 runner（Mock + DeepSeek）、三类内置 Agent、`agent_runs` 队列/worker、自动派发、退回重试、暂停/取消与任务改派；工具调用、真实搜索、租约/outbox 与多实例 worker 仍待实现。
 
 **背景：** 真实模型受网络、账号、配额与输出波动影响；Agent 自主互聊可能死循环或越权。
 
@@ -131,7 +131,7 @@
 
 ## ADR-009 · v0.2 每项目一份任务方案，确认后只读
 
-**状态：** 已采纳（v0.2）
+**状态：** 已采纳（v0.2；v0.3 沿用单份方案，仅新增 `source_agent_run_id` 来源字段）
 
 **背景：** v0.2 要先交付一条可测试的人类任务闭环：方案草案 → 确认 → 正式任务 → 依赖阻塞 → 验收/退回/取消。最初目标设计里的 `task_plan_revision` 多版本、Agent 提案来源、撤回/重新规划等能力，在当前没有 Agent 与聊天上下文时用不上，却会显著增加状态与权限分支。
 
@@ -146,3 +146,43 @@
 
 - 正向：状态少、验收清晰、事务与测试容易覆盖，可以完整演示“先确认再执行”；避免半成品多版本带来的混淆。
 - 代价：同一个项目在 v0.2 不能重新制定正式方案，也不能改派已确认任务的负责人；如果演示中要做“重新规划”，需要新建项目或等下一版。这个限制明确写入 README、CHANGELOG 与验收文档，不把未实现说成已完成。
+
+## ADR-010 · v0.3 Mock 项目经理 Agent 通过讨论 @ 触发，只写草案
+
+**状态：** 已采纳（v0.3；v1.0 的现实模型与任务 Agent 扩展见 ADR-011）
+
+**背景：** v0.3 要接入第一位 AI 队友，但没有真实模型、上下文预算、工具审计或文档修订的基础设施。如果直接把聊天全文塞给 Agent、让 Agent 直接生成正式任务或覆盖人类方案，会破坏前两版建立的人类确认闸门。
+
+**决定：**
+
+- 先做版本化的**项目简报**（人类撰写，追加保存），作为 Mock 项目经理的唯一需求输入；Agent 运行保存触发时的简报快照，不读取全部讨论记录。
+- 采用项目讨论频道承载协作；只有人类消息中的 `@项目经理 Agent`（大小写/空白容忍）触发。触发在一个项目行锁事务里检查：同项目有活跃 queued/running 运行 → `AGENT_BUSY`；已有草案或已确认方案 → `PLAN_ALREADY_EXISTS`；无简报 → `BRIEF_REQUIRED`。任一失败都回滚消息和运行，不留半成品。
+- 用 `agent_runs` 同时承担 v0.3 的运行历史和队列：状态 `queued/running/succeeded/failed`，输入/输出 JSON、触发人姓名快照。单进程 worker 以 `FOR UPDATE SKIP LOCKED` 认领；启动时把中断的 running 重新排队；不单独造 `jobs`/outbox/租约/重试系统。
+- 只实现内置、确定性、无网络、`simulated: true` 的 Mock 项目经理 Agent。它不是 `users` 账号、不是项目成员，不能登录、审批或验收；人类 @ 它只创建运行。
+- 成功的运行在同一事务中：把 4 步方案写成 `task_plans(status=draft)` + `source_agent_run_id`（`created_by` 是触发的人类）+ 写入 Agent 回复消息 + 运行 succeeded。若人类抢先有方案，运行 failed + 解释消息，不覆盖；草案仍必须由人类确认才变成正式任务。
+
+**后果：**
+
+- 正向：可以完整演示“人类写简报 → @项目经理 Agent → 收草案 → 人工修改/确认 → 看板”；无真实模型成本和网络风险，权限和确认闸门清晰可测。Agent 的可追溯来源同时保存在运行记录与 `sourceAgentRunId`。
+- v0.3 阶段的代价与限制：每项目只有一份方案，没有多个提案/修订/撤回；同一项目同时只能一个 PM 运行，没有取消 queued/running；Mock 只按模板产生相同四步结构，不真正理解简报；不产出文档修订。v1.0 的扩展与新的边界见 ADR-011。
+
+## ADR-011 · v1.0 文档修订作为审核单位、三类 Agent 协作与 Mock/DeepSeek 可切换
+
+**状态：** 已采纳（v1.0；完成 v0.4–v0.6）
+
+**背景：** v1.0 必须补齐原定核心闭环：文档修订与人类审核、approved-only 知识库、调研/写作 Agent 参与任务、真实模型接入与基本运行控制。必须在不破坏“人类定稿闸门”和既有 v0.1–v0.3 数据/接口的前提下完成，并保证没有 API key 时仍可离线演示。
+
+**决定：**
+
+1. **审核单位是修订。** 新增 `documents`（每任务至多一份，任务唯一键）、只追加的 `document_revisions` 和 `reviews`。修订 `pending` 后，任意成员可 `approved`（任务 done、旧 approved 变 `superseded`、写审核记录）或 `changes_requested`（任务回 `in_progress`，意见 1–500 字必填）。有文档的任务禁用旧的直接 submit/approve/reject（409 `TASK_HAS_DOCUMENT`），强制走修订审核；没有文档的轻量任务保留旧的直接验收但不写知识。
+2. **批准后锁定当前任务/文档。** 在 v1.0 范围下不实现已批准文档继续编辑；新任务可建立新文档承载新修订。这保留审计清晰性，并把版本合并/对比留到后面。
+3. **知识库只取 approved。** `SearchKnowledge` 仅查 `status='approved'`（旧版本已 `superseded`），标题/正文 LIKE；输出短摘录+来源，不绕过成员校验，不暴露未批准正文。
+4. **任务负责人人类 xor 内置 Agent。** 在 `task_plan_items` 和 `tasks` 增设 `assignee_agent_key`；应用层校验二选一（MySQL FK 的 `SET NULL` 与 CHECK 不兼容，故不设 CHECK）。只支持 `research_agent` / `writing_agent`，由固定名字映射展示；Agent 不是 `users` 记录。
+5. **自动派发与人类闸门分离。** worker 只对“todo、负责人是内置 Agent、依赖全 done、无活跃运行、项目未暂停”的任务自动创建 `agent_runs` 并置 `in_progress`；Agent 成功只创建 `pending` 修订与 `in_review`，不能写 `approved` 或 `done`。审核退回 Agent 修订时同一事务排入一次重试；失败/取消可人工 `agent-retry`，仅 `todo` 可改派。取消 running 用 `cancel_requested_at` 协作式丢弃迟到结果；暂停只拦新派发/认领，不强制中断进行中的 HTTP 请求。
+6. **Mock/DeepSeek 通过环境变量切换。** 默认 `AGENT_PROVIDER=mock` 离线可测；`deepseek` 时 key 仅从服务端环境/.env 读取，调用 Chat Completions JSON 模式。输出按不可信 JSON 解析并做 schema/长度/依赖无环校验，失败重试一次；输入只放简报、任务、当前修订/退回意见与 approved 知识，不放全部聊天/未批准草稿。模型名/`simulated` 写入 `output_json`，Mock 与真实 UI 标识分开。不实现工具调用/搜索，提示词明确要求未核实内容标“待核实”。
+7. **控制与审计。** `projects.agent_paused`、`agent_runs.cancelled/cancel_requested_at` 及重试/改派接口全部需成员+CSRF并写审计；`task.dispatched/retry_requested/reassigned`、`revision.*`、`agent.paused/resumed/cancelled/cancel_requested` 记录 actor（系统/Agent 用姓名快照、用户用成员 FK）并可通过 `audit-logs` 查看。
+
+**后果：**
+
+- 正向：v1.0 可以由一条真实链路完整演示：人类写简报→PM 生成方案→人确认并分配三类 Agent→自动调研/写作→人类逐步审批→终稿进知识库；任何模型输出都过不了审核闸门，key 只在服务端，离线 Mock 路径可重复测试。
+- 代价与边界：每任务一份文档、仅退回后可再修订，已批准文档不能在原任务上重写；`agent_runs` 兼队列，无 outbox/租约/多实例 worker、token 面板、工具调用日志；真实模型无联网搜索，必须依赖人工核实；仅内置三类角色、仅 `todo` 可改派、单项目同一时刻最多一个活跃 PM 运行。

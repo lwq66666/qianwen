@@ -48,3 +48,43 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		t.Fatal("expected malformed DSN to be rejected")
 	}
 }
+
+func TestLoadAgentProviderSettings(t *testing.T) {
+	t.Setenv("AGENT_PROVIDER", "")
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AgentProvider != "mock" || cfg.DeepSeekAPIKey != "" || cfg.AgentRequestTimeout != 90*time.Second {
+		t.Fatalf("unexpected default agent config: %+v", cfg)
+	}
+
+	t.Setenv("AGENT_PROVIDER", "deepseek")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected deepseek without API key to be rejected")
+	}
+	t.Setenv("DEEPSEEK_API_KEY", "test-placeholder-not-a-real-key")
+	t.Setenv("DEEPSEEK_BASE_URL", "https://api.example.test/")
+	t.Setenv("DEEPSEEK_MODEL", "deepseek-chat")
+	t.Setenv("AGENT_REQUEST_TIMEOUT", "45s")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AgentProvider != "deepseek" || cfg.DeepSeekAPIKey != "test-placeholder-not-a-real-key" ||
+		cfg.DeepSeekBaseURL != "https://api.example.test" || cfg.DeepSeekModel != "deepseek-chat" ||
+		cfg.AgentRequestTimeout != 45*time.Second {
+		t.Fatalf("unexpected deepseek config: %+v", cfg)
+	}
+
+	t.Setenv("AGENT_PROVIDER", "other")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected unknown agent provider to be rejected")
+	}
+	t.Setenv("AGENT_PROVIDER", "deepseek")
+	t.Setenv("AGENT_REQUEST_TIMEOUT", "1s")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected too-short agent timeout to be rejected")
+	}
+}

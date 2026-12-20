@@ -1,0 +1,2 @@
+ALTER TABLE tasks
+  ADD COLUMN assignee_agent_key VARCHAR(40) CHARACTER SET ascii COLLATE ascii_bin NULL AFTER assignee_user_id;

@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import {
+  agentLabel,
   avatar,
   bindDialogChrome,
   bindFieldReset,
@@ -29,6 +30,13 @@ const LANES = [
   { status: 'done', title: '已完成', hint: '验收通过，才算完成', empty: '还没有完成的任务' },
 ];
 
+const REVISION_STATUS_LABEL = {
+  pending: '待审核',
+  approved: '已批准',
+  changes_requested: '需修改',
+  superseded: '已被替代',
+};
+
 function todayString() {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -45,6 +53,9 @@ function memberFor(task, members) {
 }
 
 function assigneeMarkup(task, members) {
+  if (task.assigneeAgentKey) {
+    return `<span class="task-assignee task-assignee--agent"><span class="agent-avatar agent-avatar--tiny" aria-hidden="true">${icon('spark')}</span><span>${escapeHTML(agentLabel(task.assigneeAgentKey))}</span></span>`;
+  }
   const member = memberFor(task, members);
   if (!member) {
     return `<span class="task-assignee task-assignee--vacant">${icon('users')}待认领</span>`;
@@ -69,7 +80,7 @@ function dependenciesMarkup(task) {
     </div>`;
 }
 
-function actionButtonsMarkup(task) {
+function actionButtonsMarkup(task, activeTaskIds) {
   const actions = task.actions || [];
   if (actions.length === 0) return '';
   const buttons = actions.map((action) => {
@@ -83,6 +94,15 @@ function actionButtonsMarkup(task) {
         return `<button class="task-action task-action--primary" type="button" data-task-action="approve" data-task-id="${id}">${icon('check')}验收通过</button>`;
       case 'reject':
         return `<button class="task-action task-action--ghost" type="button" data-task-action="reject" data-task-id="${id}">${icon('undo')}退回修改</button>`;
+      case 'revise':
+        return `<button class="task-action task-action--primary" type="button" data-task-action="revise" data-task-id="${id}">${icon('file')}写修订并送审</button>`;
+      case 'review':
+        return `<button class="task-action task-action--primary" type="button" data-task-action="review" data-task-id="${id}">${icon('check')}去审核修订</button>`;
+      case 'reassign':
+        return `<button class="task-action task-action--ghost" type="button" data-task-action="reassign" data-task-id="${id}">${icon('users')}改派</button>`;
+      case 'retry':
+        if (activeTaskIds.has(id)) return '';
+        return `<button class="task-action task-action--ghost" type="button" data-task-action="retry" data-task-id="${id}">${icon('spark')}重试 Agent</button>`;
       case 'cancel':
         return `<button class="task-action task-action--quiet" type="button" data-task-action="cancel" data-task-id="${id}">取消</button>`;
       default:
@@ -92,18 +112,24 @@ function actionButtonsMarkup(task) {
   return `<footer class="task-card__actions">${buttons}</footer>`;
 }
 
-function taskCardMarkup(task, members, today) {
+function taskCardMarkup(task, members, today, activeTaskIds) {
   const id = Number(task.id);
   const number = String(task.number || id).padStart(2, '0');
   const isOverdue = Boolean(task.dueDate) && task.dueDate < today && !['done', 'cancelled'].includes(task.status);
   const feedback = task.lastReviewComment
     ? `<div class="task-feedback"><span class="task-feedback__label">退回意见</span><p>${escapeHTML(task.lastReviewComment)}</p></div>`
     : '';
+  const docChip = task.documentId
+    ? `<span class="task-doc-chip task-doc-chip--${escapeHTML(task.latestRevisionStatus || 'pending')}">${icon('file')}修订 v${Number(task.latestRevisionNo || 1)} · ${escapeHTML(REVISION_STATUS_LABEL[task.latestRevisionStatus] || '待审核')}</span>`
+    : '';
+  const agentActive = activeTaskIds.has(id)
+    ? `<span class="task-agent-running">${icon('spark')}Agent 处理中</span>`
+    : '';
   return `
     <article class="task-card task-card--${escapeHTML(task.status)}" id="task-card-${id}" data-task-card="${id}">
       <header class="task-card__head">
         <span class="task-card__num">TASK ${number}</span>
-        ${task.isBlocked && task.status === 'todo' ? `<span class="task-blocked-pill">${icon('lock')}被阻塞</span>` : ''}
+        <span class="task-card__flags">${agentActive}${docChip}${task.isBlocked && task.status === 'todo' ? `<span class="task-blocked-pill">${icon('lock')}被阻塞</span>` : ''}</span>
       </header>
       <h3 class="task-card__title" id="task-title-${id}">${escapeHTML(task.title)}</h3>
       ${task.description ? `<p class="task-card__desc">${escapeHTML(task.description)}</p>` : ''}
@@ -113,14 +139,14 @@ function taskCardMarkup(task, members, today) {
       </div>
       ${dependenciesMarkup(task)}
       ${feedback}
-      ${actionButtonsMarkup(task)}
+      ${actionButtonsMarkup(task, activeTaskIds)}
     </article>`;
 }
 
-function laneMarkup(lane, tasks, members, today) {
+function laneMarkup(lane, tasks, members, today, activeTaskIds) {
   const laneTasks = tasks.filter((task) => task.status === lane.status);
   const cards = laneTasks.length > 0
-    ? laneTasks.map((task) => taskCardMarkup(task, members, today)).join('')
+    ? laneTasks.map((task) => taskCardMarkup(task, members, today, activeTaskIds)).join('')
     : `<p class="task-lane__empty">${lane.empty}</p>`;
   return `
     <section class="task-lane task-lane--${lane.status}" aria-labelledby="lane-title-${lane.status}">
@@ -203,6 +229,11 @@ function boardMarkup(view) {
   const doneCount = active.filter((task) => task.status === 'done').length;
   const today = todayString();
   const logs = workspace.logs || [];
+  const activeTaskIds = new Set(
+    (workspace.runs || [])
+      .filter((run) => run.taskId != null && ['queued', 'running'].includes(run.status))
+      .map((run) => Number(run.taskId)),
+  );
   return `
     <div class="tab-view task-board-view">
       <header class="task-page-head task-page-head--board">
@@ -212,6 +243,7 @@ function boardMarkup(view) {
           <p class="task-page-lead">方案已经生效。任务按依赖推进：前置任务全部通过验收后，后面的任务才会解锁。</p>
         </div>
         <div class="board-head__side">
+          ${view.project.agentPaused ? `<span class="agent-paused-pill">${icon('spark')}Agent 自动化已暂停</span>` : ''}
           <div class="board-progress">
             <strong>${doneCount} <span>/ ${active.length}</span></strong>
             <span>任务已完成</span>
@@ -221,7 +253,7 @@ function boardMarkup(view) {
       </header>
 
       <div class="task-board">
-        ${LANES.map((lane) => laneMarkup(lane, tasks, members, today)).join('')}
+        ${LANES.map((lane) => laneMarkup(lane, tasks, members, today, activeTaskIds)).join('')}
       </div>
 
       ${cancelledTrayMarkup(cancelled)}
@@ -280,6 +312,38 @@ function boardMarkup(view) {
           </div>
         </div>
       </dialog>
+
+      <dialog class="modal modal--small" id="reassign-task-dialog" aria-labelledby="reassign-task-title">
+        <div class="modal__panel">
+          <header class="modal__head">
+            <div>
+              <p class="eyebrow">REASSIGN / 改派任务</p>
+              <h2 class="modal__title" id="reassign-task-title">把这项任务交给谁？</h2>
+            </div>
+            <button class="icon-btn" type="button" data-dialog-close aria-label="关闭改派任务窗口">${icon('close')}</button>
+          </header>
+          <p class="modal__desc">任务「<strong data-reassign-task-title></strong>」还没开始，可以改派给项目成员或内置 Agent。开始之后就不能再改派。</p>
+          <form id="reassign-task-form" novalidate>
+            <div class="form-alert form-alert--compact" role="alert" tabindex="-1" hidden>
+              ${icon('alert')}
+              <span data-alert-text></span>
+            </div>
+            <div class="field">
+              <label for="reassign-target">新负责人</label>
+              <select class="input" id="reassign-target" name="target">
+                ${members.map((member) => `<option value="user:${Number(member.userId)}">${escapeHTML(member.displayName)}${member.role === 'owner' ? '（负责人）' : ''}</option>`).join('')}
+                <option value="agent:research_agent">调研 Agent（内置 AI）</option>
+                <option value="agent:writing_agent">写作校对 Agent（内置 AI）</option>
+              </select>
+              <p class="field__error" data-error-for="target" aria-live="polite"></p>
+            </div>
+            <div class="modal__actions">
+              <button class="btn btn--ghost" type="button" data-dialog-close>再想想</button>
+              <button class="btn btn--primary" type="submit">保存改派 ${icon('arrowRight')}</button>
+            </div>
+          </form>
+        </div>
+      </dialog>
     </div>`;
 }
 
@@ -326,6 +390,21 @@ function bindBoard(panel, view) {
     cancelTaskID = null;
   });
 
+  const reassignDialog = root.querySelector('#reassign-task-dialog');
+  const reassignForm = root.querySelector('#reassign-task-form');
+  const reassignAlert = reassignDialog.querySelector('[role="alert"]');
+  const reassignTarget = reassignDialog.querySelector('[data-reassign-task-title]');
+  const reassignSelect = reassignForm.elements.namedItem('target');
+  const reassignSubmit = reassignForm.querySelector('button[type="submit"]');
+  bindDialogChrome(reassignDialog);
+  bindFieldReset(reassignForm);
+  let reassignTaskID = null;
+  reassignDialog.addEventListener('close', () => {
+    showFormAlert(reassignAlert, '');
+    setFormErrors(reassignForm, {});
+    reassignTaskID = null;
+  });
+
   const directMessages = {
     start: '任务已经开始。',
     submit: '已提交验收，等待团队确认。',
@@ -350,7 +429,7 @@ function bindBoard(panel, view) {
     }
   }
 
-  root.addEventListener('click', (event) => {
+  root.addEventListener('click', async (event) => {
     const actionButton = event.target.closest('[data-task-action]');
     if (!actionButton) return;
     const task = tasksByID.get(Number(actionButton.dataset.taskId));
@@ -374,7 +453,76 @@ function bindBoard(panel, view) {
       openDialog(cancelDialog);
       return;
     }
+    if (action === 'reassign') {
+      reassignTaskID = Number(task.id);
+      reassignTarget.textContent = task.title;
+      reassignSelect.value = task.assigneeAgentKey
+        ? `agent:${task.assigneeAgentKey}`
+        : (task.assigneeUserId != null ? `user:${Number(task.assigneeUserId)}` : `user:${Number(members[0].userId)}`);
+      showFormAlert(reassignAlert, '');
+      setFormErrors(reassignForm, {});
+      openDialog(reassignDialog);
+      requestAnimationFrame(() => reassignSelect.focus());
+      return;
+    }
+    if (action === 'revise') {
+      view.pendingRevisionTaskId = Number(task.id);
+      view.selectTab('docs');
+      return;
+    }
+    if (action === 'review') {
+      view.pendingReviewDocumentId = task.documentId;
+      view.pendingReviewRevisionId = task.latestRevisionId;
+      view.selectTab('docs');
+      return;
+    }
+    if (action === 'retry') {
+      if (actionButton.disabled) return;
+      setButtonLoading(actionButton, true, '正在重试…');
+      try {
+        await api.retryAgentTask(Number(view.project.id), task.id);
+        toast('已重新派发 Agent 运行。', { tone: 'success' });
+        view.ctx.refresh();
+      } catch (error) {
+        toast(error.message || '重试没有成功，请稍后再试。', { tone: 'error' });
+        if (['INVALID_TASK_STATE', 'AGENT_BUSY', 'REVISION_PENDING', 'INVALID_DOCUMENT_STATE', 'BRIEF_REQUIRED'].includes(error.code)) {
+          view.ctx.refresh();
+        } else {
+          setButtonLoading(actionButton, false);
+        }
+      }
+      return;
+    }
     void runDirectAction(actionButton, task, action);
+  });
+
+  reassignForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    showFormAlert(reassignAlert, '');
+    const value = reassignSelect.value || '';
+    if (!value.startsWith('user:') && !value.startsWith('agent:')) {
+      setFormErrors(reassignForm, { target: '请选择新负责人。' });
+      return;
+    }
+    setButtonLoading(reassignSubmit, true, '正在改派…');
+    const payload = value.startsWith('user:')
+      ? { assigneeUserId: Number(value.slice('user:'.length)) }
+      : { assigneeAgentKey: value.slice('agent:'.length) };
+    try {
+      await api.reassignTask(Number(view.project.id), reassignTaskID, payload);
+      reassignDialog.close();
+      toast('任务已改派。', { tone: 'success' });
+      view.ctx.refresh();
+    } catch (error) {
+      if (error.fields) {
+        const message = Object.values(error.fields)[0] || error.message;
+        showFormAlert(reassignAlert, message);
+      } else {
+        showFormAlert(reassignAlert, error.message || '改派没有成功，请稍后再试。');
+      }
+      reassignAlert.focus();
+      setButtonLoading(reassignSubmit, false);
+    }
   });
 
   rejectForm.addEventListener('submit', async (event) => {
@@ -424,4 +572,3 @@ export function renderTaskBoardTab(panel, view) {
   panel.innerHTML = boardMarkup(view);
   bindBoard(panel, view);
 }
-
